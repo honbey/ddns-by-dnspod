@@ -2,9 +2,9 @@ import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
 import { useEffect } from 'react'
 import { z } from 'zod'
-import { useForm, useFieldArray } from 'react-hook-form'
+import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Loader2, Plus, Trash2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { type ChannelInput } from '@/features/notifications/api'
 import { type NotifyChannel } from '@/lib/types'
 import { FieldHelp } from '@/components/field-help'
@@ -34,61 +34,28 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
-import { CHANNEL_TYPES, headersOf, ntfyOf, webhookOf } from './channel-types'
+import { CHANNEL_TYPES, ntfyOf, webhookOf } from './channel-types'
 
-/** ntfy priorities, from the lowest to the one that overrides Do Not Disturb. */
+/** ntfy priorities, from the highest to the lowest. */
 const PRIORITY_VALUES = ['5', '4', '3', '2', '1'] as const
 
 const METHODS = ['POST', 'PUT', 'PATCH']
 
 /** Built per render so the validation messages are translated too. */
 function channelSchema(t: TFunction) {
-  return z
-    .object({
-      name: z.string().trim().min(1, t('common.nameRequired')),
-      type: z.enum(['ntfy', 'webhook']),
-      enabled: z.boolean(),
-      server: z.string(),
-      topic: z.string(),
-      username: z.string(),
-      password: z.string(),
-      priority: z.string(),
-      tags: z.string(),
-      title_template: z.string(),
-      body_template: z.string(),
-      url: z.string(),
-      method: z.string(),
-      body: z.string(),
-      headers: z.array(z.object({ name: z.string(), value: z.string() })),
-    })
-    .superRefine((values, ctx) => {
-      // Header names are a token grammar, and the ones the notifier sets itself
-      // cannot be overridden from here - failing the row beats failing the send.
-      const reserved = RESERVED_HEADERS[values.type]
-      const seen = new Set<string>()
-      values.headers.forEach((header, index) => {
-        const name = header.name.trim()
-        if (!name) return
-        const issue = (message: string) =>
-          ctx.addIssue({
-            code: 'custom',
-            path: ['headers', index, 'name'],
-            message,
-          })
-        if (!/^[\w!#$%&'*+.^`|~-]+$/.test(name)) return issue(t('notifications.headerNameInvalid'))
-        const lower = name.toLowerCase()
-        if (reserved.includes(lower)) return issue(t('notifications.headerReserved'))
-        if (seen.has(lower)) return issue(t('notifications.headerDuplicate'))
-        seen.add(lower)
-      })
-    })
-}
-// Headers the notifier (or the transport) owns, so a custom entry cannot quietly
-// change the priority or replace the credentials.
-const RESERVED_HEADERS: Record<string, string[]> = {
-  ntfy: ['authorization', 'content-type', 'title', 'priority', 'tags'],
-  webhook: ['authorization', 'content-type', 'host', 'content-length'],
+  return z.object({
+    name: z.string().trim().min(1, t('common.nameRequired')),
+    type: z.enum(['ntfy', 'webhook']),
+    enabled: z.boolean(),
+    server: z.string(),
+    topic: z.string(),
+    username: z.string(),
+    password: z.string(),
+    priority: z.string(),
+    url: z.string(),
+    method: z.string(),
+    skip_tls_verify: z.boolean(),
+  })
 }
 
 type FormValues = z.infer<ReturnType<typeof channelSchema>>
@@ -102,13 +69,9 @@ const EMPTY: FormValues = {
   username: '',
   password: '',
   priority: '3',
-  tags: '',
-  title_template: '',
-  body_template: '',
   url: '',
   method: 'POST',
-  body: '',
-  headers: [],
+  skip_tls_verify: false,
 }
 
 function valuesFor(channel: NotifyChannel | null): FormValues {
@@ -124,10 +87,7 @@ function valuesFor(channel: NotifyChannel | null): FormValues {
       topic: config.topic ?? '',
       username: config.username ?? '',
       priority: String(config.priority ?? 3),
-      tags: config.tags ?? '',
-      title_template: config.title_template ?? '',
-      body_template: config.body_template ?? '',
-      headers: headersOf(channel),
+      skip_tls_verify: config.skip_tls_verify ?? false,
     }
   }
   const config = webhookOf(channel)
@@ -138,8 +98,7 @@ function valuesFor(channel: NotifyChannel | null): FormValues {
     enabled: channel.enabled,
     url: config.url ?? '',
     method: config.method ?? 'POST',
-    body: config.body ?? '',
-    headers: headersOf(channel),
+    skip_tls_verify: config.skip_tls_verify ?? false,
   }
 }
 
@@ -155,8 +114,13 @@ type ChannelDialogProps = {
 /**
  * Where a change is announced.
  *
- * The test button is not here: it belongs to the row, because what needs proving
- * is that a saved channel works, and a dialog closes before it can be answered.
+ * The channel is transport only: where the message goes and how the request is
+ * authenticated. The wording, title, tags and extra headers belong to the
+ * binding a task or certificate owns, so they are not here.
+ *
+ * The test button is not here either: it belongs to the row, because what needs
+ * proving is that a saved channel works, and a dialog closes before it can be
+ * answered.
  */
 export function ChannelDialog({
   open,
@@ -177,41 +141,22 @@ export function ChannelDialog({
 
   const type = form.watch('type')
 
-  const { fields, append, remove } = useFieldArray({
-    control: form.control,
-    name: 'headers',
-  })
-
   function submit(values: FormValues) {
-    // Blank names are the empty rows someone never filled in; everything else
-    // goes out as written, minus the trailing whitespace.
-    const headers = Object.fromEntries(
-      values.headers
-        .map((header) => ({ ...header, name: header.name.trim() }))
-        .filter((header) => header.name !== '')
-        .map((header) => [header.name, header.value])
-    )
     const config =
       values.type === 'ntfy'
         ? {
             server: values.server.trim(),
             topic: values.topic.trim(),
             priority: Number(values.priority),
+            skip_tls_verify: values.skip_tls_verify,
             ...(values.username.trim() ? { username: values.username.trim() } : {}),
             // A blank password on an existing channel means keep the stored one.
             ...(values.password ? { password: values.password } : {}),
-            ...(values.tags.trim() ? { tags: values.tags.trim() } : {}),
-            ...(values.title_template.trim()
-              ? { title_template: values.title_template.trim() }
-              : {}),
-            ...(values.body_template.trim() ? { body_template: values.body_template.trim() } : {}),
-            ...(Object.keys(headers).length ? { headers } : {}),
           }
         : {
             url: values.url.trim(),
             method: values.method,
-            ...(values.body.trim() ? { body: values.body.trim() } : {}),
-            ...(Object.keys(headers).length ? { headers } : {}),
+            skip_tls_verify: values.skip_tls_verify,
           }
 
     void onSubmit({
@@ -307,19 +252,6 @@ export function ChannelDialog({
                   <div className='grid items-start gap-4 sm:grid-cols-2'>
                     <FormField
                       control={form.control}
-                      name='tags'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('notifications.tagsLabel')}</FormLabel>
-                          <FormControl>
-                            <Input placeholder={t('notifications.tagsPlaceholder')} {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
                       name='priority'
                       render={({ field }) => (
                         <FormItem>
@@ -393,195 +325,70 @@ export function ChannelDialog({
                       )}
                     />
                   </div>
-
-                  <FormField
-                    control={form.control}
-                    name='title_template'
-                    render={({ field }) => (
-                      <FormItem>
-                        <div className='flex items-center gap-1.5'>
-                          <FormLabel>{t('notifications.titleTemplateLabel')}</FormLabel>
-                          <FieldHelp field={t('notifications.titleTemplateLabel')}>
-                            {t('notifications.titleTemplateHint')}
-                          </FieldHelp>
-                        </div>
-                        <FormControl>
-                          <Input
-                            placeholder='{{.SubDomain}}.{{.Domain}} {{.Status}}'
-                            {...field}
-                            className='font-mono text-xs'
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name='body_template'
-                    render={({ field }) => (
-                      <FormItem>
-                        <div className='flex items-center gap-1.5'>
-                          <FormLabel>{t('notifications.messageTemplateLabel')}</FormLabel>
-                          <FieldHelp field={t('notifications.messageTemplateLabel')}>
-                            {t('notifications.messageTemplateHint')}
-                          </FieldHelp>
-                        </div>
-                        <FormControl>
-                          <Textarea
-                            rows={4}
-                            placeholder={'{{.SubDomain}}.{{.Domain}} is now {{.NewIP}}'}
-                            {...field}
-                            className='font-mono text-xs'
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
                 </>
               ) : (
-                <>
-                  <div className='grid items-start gap-4 sm:grid-cols-[1fr_9rem]'>
-                    <FormField
-                      control={form.control}
-                      name='url'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('notifications.addressLabel')}</FormLabel>
-                          <FormControl>
-                            <Input placeholder={t('notifications.addressPlaceholder')} {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name='method'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('notifications.methodLabel')}</FormLabel>
-                          <Select
-                            name={field.name}
-                            value={field.value}
-                            onValueChange={field.onChange}
-                          >
-                            <FormControl>
-                              <SelectTrigger className='w-full'>
-                                <SelectValue />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent>
-                              {METHODS.map((method) => (
-                                <SelectItem key={method} value={method}>
-                                  {method}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-
+                <div className='grid items-start gap-4 sm:grid-cols-[1fr_9rem]'>
                   <FormField
                     control={form.control}
-                    name='body'
+                    name='url'
                     render={({ field }) => (
                       <FormItem>
-                        <div className='flex items-center gap-1.5'>
-                          <FormLabel>{t('notifications.bodyLabel')}</FormLabel>
-                          <FieldHelp field={t('notifications.bodyLabel')}>
-                            {t('notifications.bodyHint')}{' '}
-                            <code>{'{{.Domain}} is {{.Status}}'}</code>.{' '}
-                            {t('notifications.defaultJsonHint')}
-                          </FieldHelp>
-                        </div>
+                        <FormLabel>{t('notifications.addressLabel')}</FormLabel>
                         <FormControl>
-                          <Textarea rows={6} {...field} className='font-mono text-xs' />
+                          <Input placeholder={t('notifications.addressPlaceholder')} {...field} />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
-                </>
+                  <FormField
+                    control={form.control}
+                    name='method'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('notifications.methodLabel')}</FormLabel>
+                        <Select
+                          name={field.name}
+                          value={field.value}
+                          onValueChange={field.onChange}
+                        >
+                          <FormControl>
+                            <SelectTrigger className='w-full'>
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {METHODS.map((method) => (
+                              <SelectItem key={method} value={method}>
+                                {method}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
               )}
 
-              {/* Both channel types take extra headers, so the editor is shared.
-                  The headers the notifier sets itself are not editable here. */}
-              <div className='space-y-3'>
-                <h4 className='text-sm font-medium'>{t('notifications.headersTitle')}</h4>
-
-                {fields.map((field, index) => (
-                  <div key={field.id} className='flex items-start gap-2'>
-                    <FormField
-                      control={form.control}
-                      name={`headers.${index}.name`}
-                      render={({ field }) => (
-                        <FormItem className='flex-1'>
-                          <FormControl>
-                            <Input
-                              placeholder={t('notifications.headerNamePlaceholder')}
-                              aria-label={t('ui.headerName', { index: index + 1 })}
-                              {...field}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name={`headers.${index}.value`}
-                      render={({ field }) => (
-                        <FormItem className='flex-1'>
-                          <FormControl>
-                            <Input
-                              placeholder={t('notifications.headerValuePlaceholder')}
-                              aria-label={t('ui.headerValue', { index: index + 1 })}
-                              {...field}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      size='icon'
-                      className='text-muted-foreground size-9 shrink-0'
-                      onClick={() => remove(index)}
-                    >
-                      <Trash2 />
-                      <span className='sr-only'>{t('notifications.removeHeader')}</span>
-                    </Button>
-                  </div>
-                ))}
-
-                <FormField
-                  control={form.control}
-                  name='headers'
-                  render={() => (
-                    <FormItem>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  onClick={() => append({ name: '', value: '' })}
-                >
-                  <Plus />
-                  {t('notifications.addHeader')}
-                </Button>
-              </div>
+              <FormField
+                control={form.control}
+                name='skip_tls_verify'
+                render={({ field }) => (
+                  <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
+                    <div>
+                      <FormLabel>{t('notifications.skipTLSVerifyLabel')}</FormLabel>
+                      <p className='text-sm text-muted-foreground'>
+                        {t('notifications.skipTLSVerifyHint')}
+                      </p>
+                    </div>
+                    <FormControl>
+                      <Switch checked={field.value} onCheckedChange={field.onChange} />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
 
               <FormField
                 control={form.control}

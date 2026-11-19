@@ -13,7 +13,7 @@ import { listTasks, reloadScheduler } from '@/features/tasks/api'
 import { describeError } from '@/lib/describe-error'
 import { displayName } from '@/lib/auth'
 import { greetingKey, msUntilNextHour } from '@/lib/greeting'
-import { type IPChangePoint } from '@/lib/types'
+import { type IPHistoryPoint } from '@/lib/types'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -127,7 +127,7 @@ export function Dashboard() {
    * when the current address was written - the clock "unchanged for" runs from.
    */
   const sinceFor = (family: 'v4' | 'v6'): number | null => {
-    const points = (changes.data ?? []).filter((point: IPChangePoint) => point.family === family)
+    const points = (changes.data ?? []).filter((point: IPHistoryPoint) => point.family === family)
     const last = points[points.length - 1]
     if (!last) return null
     return Math.max(0, (Date.now() - new Date(last.time).getTime()) / 1000)

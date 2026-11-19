@@ -87,6 +87,7 @@ export function useChannelsColumns(actions: ChannelRowActions): ColumnDef<Notify
       cell: ({ row }) => (
         <span className='block truncate font-mono text-xs'>{channelTarget(row.original)}</span>
       ),
+      meta: { className: 'w-1/2' },
     },
     {
       id: 'updated_at',

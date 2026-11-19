@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import { type IPFamily } from '@/features/history/api'
-import { type IPChange } from '@/lib/types'
+import { type IPHistory } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -31,7 +31,7 @@ import { useIPHistoryColumns } from './ip-history-columns'
 const ALL_FAMILIES = 'all'
 
 type IPHistoryTableProps = {
-  data: IPChange[]
+  data: IPHistory[]
   total: number
   page: number
   pageSize: number

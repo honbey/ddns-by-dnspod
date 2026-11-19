@@ -18,7 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { DataTableColumnHeader } from '@/components/data-table'
 import { LastRunCell } from '@/components/data-table/last-run-cell'
 import { RowSwitch } from '@/components/data-table/row-switch'
-import { hostOf } from '../subdomains'
+import { hostLabel, primaryHost } from '../hosts'
 
 export type TaskRowActions = {
   onEdit: (task: DDNSTask) => void
@@ -61,13 +61,13 @@ export function useTasksColumns(
     },
     {
       id: 'host',
-      accessorFn: hostOf,
+      accessorFn: hostLabel,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.host')} />,
       cell: ({ row }) => (
         <div className='min-w-0'>
-          <div className='truncate font-medium'>{hostOf(row.original)}</div>
+          <div className='truncate font-medium'>{primaryHost(row.original)}</div>
           <div className='text-muted-foreground truncate text-xs'>
-            {row.original.record_line || t('ui.defaultLine')}
+            {row.original.hosts.join(', ')}, {row.original.record_line || t('ui.defaultLine')}
           </div>
         </div>
       ),
@@ -161,7 +161,7 @@ export function useTasksColumns(
           checked={row.original.enabled}
           onToggle={() => actions.onToggle(row.original)}
           label={t(row.original.enabled ? 'tasks.pause' : 'tasks.resume', {
-            host: hostOf(row.original),
+            host: hostLabel(row.original),
           })}
         />
       ),

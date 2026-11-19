@@ -7,7 +7,7 @@ import {
   type IPFamily,
   type IPHistoryQuery,
 } from '@/features/history/api'
-import { type IPChangePoint, type PagedIPChange } from '@/lib/types'
+import { type IPHistoryPoint, type PagedIPHistory } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ErrorState } from '@/components/error-state'
@@ -18,8 +18,8 @@ import { IPHistoryTable } from './ip-history-table'
 const CHART_BARS = 12
 
 /** Shared empty lists, so an absent answer does not rebuild the arrays. */
-const NO_POINTS: IPChangePoint[] = []
-const NO_CHANGES: PagedIPChange['items'] = []
+const NO_POINTS: IPHistoryPoint[] = []
+const NO_CHANGES: PagedIPHistory['items'] = []
 
 /**
  * This host's public address over time, independent of any domain or task.

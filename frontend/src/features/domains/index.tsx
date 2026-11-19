@@ -188,12 +188,12 @@ function ImportDialog({ domain, defaultAccountId, onClose, onDone }: ImportDialo
     onSuccess: async (result) => {
       await onDone()
       toast.success(
-        result.skipped
+        result.skipped_hosts
           ? t('domains.importCreatedWithSkipped', {
-              created: result.created,
-              skipped: result.skipped,
+              created: result.created_hosts,
+              skipped: result.skipped_hosts,
             })
-          : t('domains.importCreated', { created: result.created })
+          : t('domains.importCreated', { created: result.created_hosts })
       )
     },
     onError: (error) => handleServerError(error, t('domains.importFailed')),

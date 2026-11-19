@@ -85,7 +85,7 @@ export function TasksTable({
       const needle = String(filterValue).toLowerCase()
       const task = row.original
       return (
-        `${task.sub_domain}.${task.domain}`.toLowerCase().includes(needle) ||
+        task.hosts.some((host) => `${host}.${task.domain}`.toLowerCase().includes(needle)) ||
         task.domain.toLowerCase().includes(needle) ||
         task.current_ip.includes(needle) ||
         task.cron_expr.toLowerCase().includes(needle) ||

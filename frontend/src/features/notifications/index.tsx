@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import { BellRing, Loader2, Send } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
@@ -17,13 +18,16 @@ import { type NotifyChannel } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { AddIcon } from '@/components/icons/add-icon'
+import { ErrorState } from '@/components/error-state'
+import { ContentSection } from '@/features/settings/components/content-section'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ErrorState } from '@/components/error-state'
 import { PageHeading } from '@/components/layout/page-heading'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { TemplatesPanel } from '@/features/templates'
 import { ChannelDialog } from './components/channel-dialog'
 import { type ChannelRowActions } from './components/channels-columns'
 import { ChannelsTable } from './components/channels-table'
@@ -39,7 +43,7 @@ const TEST_CONCURRENCY = 2
  * announce anything. The test button is the only way to know a channel works
  * before it matters.
  */
-export function Notifications() {
+export function ChannelsPanel() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const channelsQuery = useQuery({
@@ -141,50 +145,43 @@ export function Notifications() {
 
   return (
     <>
-      <Header fixed>
-        <Search className='me-auto' />
-        <ThemeSwitch />
-        <ProfileDropdown />
-      </Header>
-
-      <Main className='flex flex-1 flex-col gap-4'>
-        <PageHeading
-          title={t('nav.notifications')}
-          subtitle={t('notifications.subtitle')}
-          actions={
-            <>
-              <Button
-                size='sm'
-                variant='outline'
-                disabled={testProgress !== null || channels.length === 0}
-                onClick={() => void testMany(channels.map((channel) => channel.id))}
-              >
-                {testProgress || testing ? (
-                  <Loader2 className='animate-spin' />
-                ) : (
-                  <Send className='size-4' />
-                )}
-                {testProgress
-                  ? t('notifications.testing', {
-                      done: testProgress.done,
-                      total: testProgress.total,
-                    })
-                  : t('notifications.testAll')}
-              </Button>
-              <Button
-                size='sm'
-                onClick={() => {
-                  setEditing(null)
-                  setDialogOpen(true)
-                }}
-              >
-                <AddIcon icon={BellRing} />
-                {t('notifications.add')}
-              </Button>
-            </>
-          }
-        />
-
+      <ContentSection
+        wide
+        title={t('notifications.channelsTitle')}
+        desc={t('notifications.subtitle')}
+        actions={
+          <>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={testProgress !== null || channels.length === 0}
+              onClick={() => void testMany(channels.map((channel) => channel.id))}
+            >
+              {testProgress || testing ? (
+                <Loader2 className='animate-spin' />
+              ) : (
+                <Send className='size-4' />
+              )}
+              {testProgress
+                ? t('notifications.testing', {
+                    done: testProgress.done,
+                    total: testProgress.total,
+                  })
+                : t('notifications.testAll')}
+            </Button>
+            <Button
+              size='sm'
+              onClick={() => {
+                setEditing(null)
+                setDialogOpen(true)
+              }}
+            >
+              <AddIcon icon={BellRing} />
+              {t('notifications.add')}
+            </Button>
+          </>
+        }
+      >
         {channelsQuery.isError ? (
           <ErrorState onRetry={() => void channelsQuery.refetch()} />
         ) : (
@@ -203,7 +200,7 @@ export function Notifications() {
             onBulkDelete={setRemoving}
           />
         )}
-      </Main>
+      </ContentSection>
 
       <ChannelDialog
         open={dialogOpen}
@@ -245,6 +242,58 @@ export function Notifications() {
         // is not left unhandled.
         handleConfirm={() => void remove(removing ?? []).catch(() => {})}
       />
+    </>
+  )
+}
+
+const TAB_CHANNELS = 'channels'
+const TAB_TEMPLATES = 'templates'
+
+/**
+ * Notifications is one page for the two halves of sending: channels (where to
+ * send and how to authenticate) and templates (what the message body says).
+ * The URL hash selects the tab so either half can be linked to directly.
+ */
+export function Notifications() {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  // The hash is the source of truth: a link, the back button and a click all
+  // land on the same tab.
+  const hash = useLocation({ select: (location) => location.hash })
+  const tab = hash === TAB_TEMPLATES ? TAB_TEMPLATES : TAB_CHANNELS
+
+  const selectTab = (value: string) => {
+    void navigate({
+      to: '/settings/notifications',
+      hash: value,
+      replace: true,
+    })
+  }
+
+  return (
+    <>
+      <Header fixed>
+        <Search className='me-auto' />
+        <ThemeSwitch />
+        <ProfileDropdown />
+      </Header>
+
+      <Main className='flex flex-1 flex-col gap-4'>
+        <PageHeading title={t('nav.notifications')} subtitle={t('notifications.pageSubtitle')} />
+
+        <Tabs value={tab} onValueChange={selectTab} className='flex flex-1 flex-col gap-4'>
+          <TabsList aria-label={t('notifications.tabsAria')}>
+            <TabsTrigger value={TAB_CHANNELS}>{t('notifications.tabChannels')}</TabsTrigger>
+            <TabsTrigger value={TAB_TEMPLATES}>{t('notifications.tabTemplates')}</TabsTrigger>
+          </TabsList>
+          <TabsContent value={TAB_CHANNELS} className='flex flex-1 flex-col'>
+            <ChannelsPanel />
+          </TabsContent>
+          <TabsContent value={TAB_TEMPLATES} className='flex flex-1 flex-col'>
+            <TemplatesPanel />
+          </TabsContent>
+        </Tabs>
+      </Main>
     </>
   )
 }

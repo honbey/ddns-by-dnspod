@@ -15,6 +15,7 @@ function certificate(notAfter: string | null): Certificate {
     renew_cron: '0 3 * * *',
     renew_before_days: 0,
     notify_on_issue: true,
+    notifications: [],
     last_issued_at: null,
     not_after: notAfter,
     last_status: 'OK',

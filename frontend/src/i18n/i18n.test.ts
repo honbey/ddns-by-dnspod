@@ -63,6 +63,7 @@ describe('locales', () => {
       'records.hostPlaceholder',
       'certificates.namePlaceholder',
       'apiKeys.domainPlaceholder',
+      'ipPool.urlPlaceholder',
       // Product terms: they are written this way in both languages.
       'accounts.secretIdLabel',
       'accounts.secretKeyLabel',

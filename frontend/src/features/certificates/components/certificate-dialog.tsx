@@ -1,11 +1,12 @@
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Loader2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { listAccounts } from '@/features/accounts/api'
 import { type CertificateInput } from '@/features/certificates/api'
 import { defaultRenewCron, defaultRenewHour } from '@/lib/config'
@@ -39,6 +40,13 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { NotificationBindingsField } from '@/features/notifications/components/notification-bindings-field'
+import {
+  bindingsFrom,
+  bindingsToInput,
+  validateBindings,
+  type BindingValue,
+} from '@/features/notifications/components/binding-types'
 import { Textarea } from '@/components/ui/textarea'
 import { KEY_TYPES, formatNames, parseNames } from './certificate-types'
 
@@ -143,6 +151,7 @@ export function CertificateDialog({
   onSubmit,
 }: CertificateDialogProps) {
   const { t } = useTranslation()
+  const [bindings, setBindings] = useState<BindingValue[]>([])
   // The shortcuts name the hour the deployment checks at, not a second copy of
   // it: clicking one must not move a schedule to another hour.
   const presets = certificateCronPresets(defaultRenewHour())
@@ -152,7 +161,10 @@ export function CertificateDialog({
   })
 
   useEffect(() => {
-    if (open) form.reset(valuesFor(certificate))
+    if (open) {
+      form.reset(valuesFor(certificate))
+      setBindings(bindingsFrom(certificate?.notifications ?? []))
+    }
   }, [open, certificate, form])
 
   const accounts = useQuery({
@@ -162,6 +174,11 @@ export function CertificateDialog({
   })
 
   function submit(values: FormValues) {
+    const problem = validateBindings(bindings, t)
+    if (problem) {
+      toast.error(problem)
+      return
+    }
     void onSubmit({
       name: values.name,
       account_id: values.account_id,
@@ -171,6 +188,7 @@ export function CertificateDialog({
       renew_cron: values.renew_cron,
       renew_before_days: values.renew_before_days,
       notify_on_issue: values.notify_on_issue,
+      notifications: bindingsToInput(bindings),
     })
   }
 
@@ -395,6 +413,12 @@ export function CertificateDialog({
                   )}
                 />
               </div>
+
+              <NotificationBindingsField
+                value={bindings}
+                onChange={setBindings}
+                event='certificate'
+              />
             </div>
 
             <SheetFooter className='border-t'>

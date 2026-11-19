@@ -16,6 +16,7 @@ import { Route as errors403RouteImport } from './routes/(errors)/403'
 import { Route as errors404RouteImport } from './routes/(errors)/404'
 import { Route as errors500RouteImport } from './routes/(errors)/500'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/index'
+import { Route as AuthenticatedMeRouteRouteImport } from './routes/_authenticated/me/route'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedAccountsIndexRouteImport } from './routes/_authenticated/accounts/index'
 import { Route as AuthenticatedApiKeysIndexRouteImport } from './routes/_authenticated/api-keys/index'
@@ -23,9 +24,14 @@ import { Route as AuthenticatedCertificatesIndexRouteImport } from './routes/_au
 import { Route as AuthenticatedDomainsIndexRouteImport } from './routes/_authenticated/domains/index'
 import { Route as AuthenticatedDomainsDomainRouteImport } from './routes/_authenticated/domains/$domain'
 import { Route as AuthenticatedHistoryIndexRouteImport } from './routes/_authenticated/history/index'
-import { Route as AuthenticatedNotificationsIndexRouteImport } from './routes/_authenticated/notifications/index'
+import { Route as AuthenticatedMeIndexRouteImport } from './routes/_authenticated/me/index'
+import { Route as AuthenticatedMeAppearanceRouteImport } from './routes/_authenticated/me/appearance'
+import { Route as AuthenticatedMeProfileRouteImport } from './routes/_authenticated/me/profile'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
+import { Route as AuthenticatedSettingsIpPoolRouteImport } from './routes/_authenticated/settings/ip-pool'
+import { Route as AuthenticatedSettingsNotificationsRouteImport } from './routes/_authenticated/settings/notifications'
+import { Route as AuthenticatedSettingsTemplatesRouteImport } from './routes/_authenticated/settings/templates'
 import { Route as AuthenticatedTasksIndexRouteImport } from './routes/_authenticated/tasks/index'
 
 const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
@@ -60,6 +66,11 @@ const errors500Route = errors500RouteImport.update({
 const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedMeRouteRoute = AuthenticatedMeRouteRouteImport.update({
+  id: '/me',
+  path: '/me',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedSettingsRouteRoute =
@@ -104,12 +115,22 @@ const AuthenticatedHistoryIndexRoute =
     path: '/history/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedNotificationsIndexRoute =
-  AuthenticatedNotificationsIndexRouteImport.update({
-    id: '/notifications/',
-    path: '/notifications/',
-    getParentRoute: () => AuthenticatedRouteRoute,
+const AuthenticatedMeIndexRoute = AuthenticatedMeIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AuthenticatedMeRouteRoute,
+} as any)
+const AuthenticatedMeAppearanceRoute =
+  AuthenticatedMeAppearanceRouteImport.update({
+    id: '/appearance',
+    path: '/appearance',
+    getParentRoute: () => AuthenticatedMeRouteRoute,
   } as any)
+const AuthenticatedMeProfileRoute = AuthenticatedMeProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => AuthenticatedMeRouteRoute,
+} as any)
 const AuthenticatedSettingsIndexRoute =
   AuthenticatedSettingsIndexRouteImport.update({
     id: '/',
@@ -122,6 +143,24 @@ const AuthenticatedSettingsAppearanceRoute =
     path: '/appearance',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
   } as any)
+const AuthenticatedSettingsIpPoolRoute =
+  AuthenticatedSettingsIpPoolRouteImport.update({
+    id: '/ip-pool',
+    path: '/ip-pool',
+    getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any)
+const AuthenticatedSettingsNotificationsRoute =
+  AuthenticatedSettingsNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
+    getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any)
+const AuthenticatedSettingsTemplatesRoute =
+  AuthenticatedSettingsTemplatesRouteImport.update({
+    id: '/templates',
+    path: '/templates',
+    getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any)
 const AuthenticatedTasksIndexRoute = AuthenticatedTasksIndexRouteImport.update({
   id: '/tasks/',
   path: '/tasks/',
@@ -130,6 +169,7 @@ const AuthenticatedTasksIndexRoute = AuthenticatedTasksIndexRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
+  '/me': typeof AuthenticatedMeRouteRouteWithChildren
   '/settings': typeof AuthenticatedSettingsRouteRouteWithChildren
   '/sign-in': typeof authSignInRoute
   '/401': typeof errors401Route
@@ -137,13 +177,18 @@ export interface FileRoutesByFullPath {
   '/404': typeof errors404Route
   '/500': typeof errors500Route
   '/domains/$domain': typeof AuthenticatedDomainsDomainRoute
+  '/me/appearance': typeof AuthenticatedMeAppearanceRoute
+  '/me/profile': typeof AuthenticatedMeProfileRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
+  '/settings/ip-pool': typeof AuthenticatedSettingsIpPoolRoute
+  '/settings/notifications': typeof AuthenticatedSettingsNotificationsRoute
+  '/settings/templates': typeof AuthenticatedSettingsTemplatesRoute
   '/accounts/': typeof AuthenticatedAccountsIndexRoute
   '/api-keys/': typeof AuthenticatedApiKeysIndexRoute
   '/certificates/': typeof AuthenticatedCertificatesIndexRoute
   '/domains/': typeof AuthenticatedDomainsIndexRoute
   '/history/': typeof AuthenticatedHistoryIndexRoute
-  '/notifications/': typeof AuthenticatedNotificationsIndexRoute
+  '/me/': typeof AuthenticatedMeIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/tasks/': typeof AuthenticatedTasksIndexRoute
 }
@@ -155,19 +200,25 @@ export interface FileRoutesByTo {
   '/500': typeof errors500Route
   '/': typeof AuthenticatedIndexRoute
   '/domains/$domain': typeof AuthenticatedDomainsDomainRoute
+  '/me/appearance': typeof AuthenticatedMeAppearanceRoute
+  '/me/profile': typeof AuthenticatedMeProfileRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
+  '/settings/ip-pool': typeof AuthenticatedSettingsIpPoolRoute
+  '/settings/notifications': typeof AuthenticatedSettingsNotificationsRoute
+  '/settings/templates': typeof AuthenticatedSettingsTemplatesRoute
   '/accounts': typeof AuthenticatedAccountsIndexRoute
   '/api-keys': typeof AuthenticatedApiKeysIndexRoute
   '/certificates': typeof AuthenticatedCertificatesIndexRoute
   '/domains': typeof AuthenticatedDomainsIndexRoute
   '/history': typeof AuthenticatedHistoryIndexRoute
-  '/notifications': typeof AuthenticatedNotificationsIndexRoute
+  '/me': typeof AuthenticatedMeIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/tasks': typeof AuthenticatedTasksIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
+  '/_authenticated/me': typeof AuthenticatedMeRouteRouteWithChildren
   '/_authenticated/settings': typeof AuthenticatedSettingsRouteRouteWithChildren
   '/(auth)/sign-in': typeof authSignInRoute
   '/(errors)/401': typeof errors401Route
@@ -176,13 +227,18 @@ export interface FileRoutesById {
   '/(errors)/500': typeof errors500Route
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/_authenticated/domains/$domain': typeof AuthenticatedDomainsDomainRoute
+  '/_authenticated/me/appearance': typeof AuthenticatedMeAppearanceRoute
+  '/_authenticated/me/profile': typeof AuthenticatedMeProfileRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
+  '/_authenticated/settings/ip-pool': typeof AuthenticatedSettingsIpPoolRoute
+  '/_authenticated/settings/notifications': typeof AuthenticatedSettingsNotificationsRoute
+  '/_authenticated/settings/templates': typeof AuthenticatedSettingsTemplatesRoute
   '/_authenticated/accounts/': typeof AuthenticatedAccountsIndexRoute
   '/_authenticated/api-keys/': typeof AuthenticatedApiKeysIndexRoute
   '/_authenticated/certificates/': typeof AuthenticatedCertificatesIndexRoute
   '/_authenticated/domains/': typeof AuthenticatedDomainsIndexRoute
   '/_authenticated/history/': typeof AuthenticatedHistoryIndexRoute
-  '/_authenticated/notifications/': typeof AuthenticatedNotificationsIndexRoute
+  '/_authenticated/me/': typeof AuthenticatedMeIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/tasks/': typeof AuthenticatedTasksIndexRoute
 }
@@ -190,6 +246,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/me'
     | '/settings'
     | '/sign-in'
     | '/401'
@@ -197,13 +254,18 @@ export interface FileRouteTypes {
     | '/404'
     | '/500'
     | '/domains/$domain'
+    | '/me/appearance'
+    | '/me/profile'
     | '/settings/appearance'
+    | '/settings/ip-pool'
+    | '/settings/notifications'
+    | '/settings/templates'
     | '/accounts/'
     | '/api-keys/'
     | '/certificates/'
     | '/domains/'
     | '/history/'
-    | '/notifications/'
+    | '/me/'
     | '/settings/'
     | '/tasks/'
   fileRoutesByTo: FileRoutesByTo
@@ -215,18 +277,24 @@ export interface FileRouteTypes {
     | '/500'
     | '/'
     | '/domains/$domain'
+    | '/me/appearance'
+    | '/me/profile'
     | '/settings/appearance'
+    | '/settings/ip-pool'
+    | '/settings/notifications'
+    | '/settings/templates'
     | '/accounts'
     | '/api-keys'
     | '/certificates'
     | '/domains'
     | '/history'
-    | '/notifications'
+    | '/me'
     | '/settings'
     | '/tasks'
   id:
     | '__root__'
     | '/_authenticated'
+    | '/_authenticated/me'
     | '/_authenticated/settings'
     | '/(auth)/sign-in'
     | '/(errors)/401'
@@ -235,13 +303,18 @@ export interface FileRouteTypes {
     | '/(errors)/500'
     | '/_authenticated/'
     | '/_authenticated/domains/$domain'
+    | '/_authenticated/me/appearance'
+    | '/_authenticated/me/profile'
     | '/_authenticated/settings/appearance'
+    | '/_authenticated/settings/ip-pool'
+    | '/_authenticated/settings/notifications'
+    | '/_authenticated/settings/templates'
     | '/_authenticated/accounts/'
     | '/_authenticated/api-keys/'
     | '/_authenticated/certificates/'
     | '/_authenticated/domains/'
     | '/_authenticated/history/'
-    | '/_authenticated/notifications/'
+    | '/_authenticated/me/'
     | '/_authenticated/settings/'
     | '/_authenticated/tasks/'
   fileRoutesById: FileRoutesById
@@ -306,6 +379,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/me': {
+      id: '/_authenticated/me'
+      path: '/me'
+      fullPath: '/me'
+      preLoaderRoute: typeof AuthenticatedMeRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/settings': {
       id: '/_authenticated/settings'
       path: '/settings'
@@ -355,12 +435,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedHistoryIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/notifications/': {
-      id: '/_authenticated/notifications/'
-      path: '/notifications'
-      fullPath: '/notifications/'
-      preLoaderRoute: typeof AuthenticatedNotificationsIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
+    '/_authenticated/me/': {
+      id: '/_authenticated/me/'
+      path: '/'
+      fullPath: '/me/'
+      preLoaderRoute: typeof AuthenticatedMeIndexRouteImport
+      parentRoute: typeof AuthenticatedMeRouteRoute
+    }
+    '/_authenticated/me/appearance': {
+      id: '/_authenticated/me/appearance'
+      path: '/appearance'
+      fullPath: '/me/appearance'
+      preLoaderRoute: typeof AuthenticatedMeAppearanceRouteImport
+      parentRoute: typeof AuthenticatedMeRouteRoute
+    }
+    '/_authenticated/me/profile': {
+      id: '/_authenticated/me/profile'
+      path: '/profile'
+      fullPath: '/me/profile'
+      preLoaderRoute: typeof AuthenticatedMeProfileRouteImport
+      parentRoute: typeof AuthenticatedMeRouteRoute
     }
     '/_authenticated/settings/': {
       id: '/_authenticated/settings/'
@@ -376,6 +470,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsAppearanceRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
+    '/_authenticated/settings/ip-pool': {
+      id: '/_authenticated/settings/ip-pool'
+      path: '/ip-pool'
+      fullPath: '/settings/ip-pool'
+      preLoaderRoute: typeof AuthenticatedSettingsIpPoolRouteImport
+      parentRoute: typeof AuthenticatedSettingsRouteRoute
+    }
+    '/_authenticated/settings/notifications': {
+      id: '/_authenticated/settings/notifications'
+      path: '/notifications'
+      fullPath: '/settings/notifications'
+      preLoaderRoute: typeof AuthenticatedSettingsNotificationsRouteImport
+      parentRoute: typeof AuthenticatedSettingsRouteRoute
+    }
+    '/_authenticated/settings/templates': {
+      id: '/_authenticated/settings/templates'
+      path: '/templates'
+      fullPath: '/settings/templates'
+      preLoaderRoute: typeof AuthenticatedSettingsTemplatesRouteImport
+      parentRoute: typeof AuthenticatedSettingsRouteRoute
+    }
     '/_authenticated/tasks/': {
       id: '/_authenticated/tasks/'
       path: '/tasks'
@@ -386,14 +501,36 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AuthenticatedMeRouteRouteChildren {
+  AuthenticatedMeAppearanceRoute: typeof AuthenticatedMeAppearanceRoute
+  AuthenticatedMeProfileRoute: typeof AuthenticatedMeProfileRoute
+  AuthenticatedMeIndexRoute: typeof AuthenticatedMeIndexRoute
+}
+
+const AuthenticatedMeRouteRouteChildren: AuthenticatedMeRouteRouteChildren = {
+  AuthenticatedMeAppearanceRoute: AuthenticatedMeAppearanceRoute,
+  AuthenticatedMeProfileRoute: AuthenticatedMeProfileRoute,
+  AuthenticatedMeIndexRoute: AuthenticatedMeIndexRoute,
+}
+
+const AuthenticatedMeRouteRouteWithChildren =
+  AuthenticatedMeRouteRoute._addFileChildren(AuthenticatedMeRouteRouteChildren)
+
 interface AuthenticatedSettingsRouteRouteChildren {
   AuthenticatedSettingsAppearanceRoute: typeof AuthenticatedSettingsAppearanceRoute
+  AuthenticatedSettingsIpPoolRoute: typeof AuthenticatedSettingsIpPoolRoute
+  AuthenticatedSettingsNotificationsRoute: typeof AuthenticatedSettingsNotificationsRoute
+  AuthenticatedSettingsTemplatesRoute: typeof AuthenticatedSettingsTemplatesRoute
   AuthenticatedSettingsIndexRoute: typeof AuthenticatedSettingsIndexRoute
 }
 
 const AuthenticatedSettingsRouteRouteChildren: AuthenticatedSettingsRouteRouteChildren =
   {
     AuthenticatedSettingsAppearanceRoute: AuthenticatedSettingsAppearanceRoute,
+    AuthenticatedSettingsIpPoolRoute: AuthenticatedSettingsIpPoolRoute,
+    AuthenticatedSettingsNotificationsRoute:
+      AuthenticatedSettingsNotificationsRoute,
+    AuthenticatedSettingsTemplatesRoute: AuthenticatedSettingsTemplatesRoute,
     AuthenticatedSettingsIndexRoute: AuthenticatedSettingsIndexRoute,
   }
 
@@ -403,6 +540,7 @@ const AuthenticatedSettingsRouteRouteWithChildren =
   )
 
 interface AuthenticatedRouteRouteChildren {
+  AuthenticatedMeRouteRoute: typeof AuthenticatedMeRouteRouteWithChildren
   AuthenticatedSettingsRouteRoute: typeof AuthenticatedSettingsRouteRouteWithChildren
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
   AuthenticatedDomainsDomainRoute: typeof AuthenticatedDomainsDomainRoute
@@ -411,11 +549,11 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedCertificatesIndexRoute: typeof AuthenticatedCertificatesIndexRoute
   AuthenticatedDomainsIndexRoute: typeof AuthenticatedDomainsIndexRoute
   AuthenticatedHistoryIndexRoute: typeof AuthenticatedHistoryIndexRoute
-  AuthenticatedNotificationsIndexRoute: typeof AuthenticatedNotificationsIndexRoute
   AuthenticatedTasksIndexRoute: typeof AuthenticatedTasksIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
+  AuthenticatedMeRouteRoute: AuthenticatedMeRouteRouteWithChildren,
   AuthenticatedSettingsRouteRoute: AuthenticatedSettingsRouteRouteWithChildren,
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
   AuthenticatedDomainsDomainRoute: AuthenticatedDomainsDomainRoute,
@@ -424,7 +562,6 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedCertificatesIndexRoute: AuthenticatedCertificatesIndexRoute,
   AuthenticatedDomainsIndexRoute: AuthenticatedDomainsIndexRoute,
   AuthenticatedHistoryIndexRoute: AuthenticatedHistoryIndexRoute,
-  AuthenticatedNotificationsIndexRoute: AuthenticatedNotificationsIndexRoute,
   AuthenticatedTasksIndexRoute: AuthenticatedTasksIndexRoute,
 }
 

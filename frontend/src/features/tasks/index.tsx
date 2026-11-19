@@ -5,17 +5,16 @@ import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { listAccounts } from '@/features/accounts/api'
 import {
-  batchCreateTasks,
+  createTask,
   deleteTask,
   listAllTasks,
   runTask,
   type TaskInput,
   updateTask,
 } from '@/features/tasks/api'
-import { parseSubDomains } from './subdomains'
 import { handleServerError } from '@/lib/handle-server-error'
 import { mapBounded } from '@/lib/lists'
-import { type DDNSTask, type TaskBatchResult } from '@/lib/types'
+import { type DDNSTask } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { AddIcon } from '@/components/icons/add-icon'
@@ -28,7 +27,7 @@ import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { TaskDialog } from './components/task-dialog'
 import { type TaskRowActions } from './components/tasks-columns'
-import { hostOf } from './subdomains'
+import { hostLabel } from './hosts'
 import { TasksTable } from './components/tasks-table'
 
 /** Everything down to the account id is what the API takes; the rest is history. */
@@ -36,7 +35,7 @@ function asInput(task: DDNSTask): TaskInput {
   return {
     account_id: task.account_id,
     domain: task.domain,
-    sub_domain: task.sub_domain,
+    hosts: task.hosts,
     record_type: task.record_type,
     record_line: task.record_line,
     ttl: task.ttl,
@@ -88,57 +87,15 @@ export function Tasks() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['tasks'] })
 
-  // An edit answers with the one row it saved; a create answers with a whole
-  // batch, even when that batch held just one host.
-  type SaveOutcome =
-    { kind: 'edited'; task: DDNSTask } | { kind: 'created'; result: TaskBatchResult }
-
   const { mutateAsync: save, isPending: saving } = useMutation({
-    mutationFn: async ({
-      id,
-      input,
-      subDomains,
-    }: {
-      id?: number
-      input: TaskInput
-      subDomains?: string[]
-    }): Promise<SaveOutcome> => {
-      if (id !== undefined) return { kind: 'edited', task: await updateTask(id, input) }
-      // Every create goes through the batch endpoint, even one host. Otherwise
-      // a single duplicate host would be a 409 that keeps the dialog open while
-      // the same host in a longer list is simply skipped.
-      const result = await batchCreateTasks({
-        account_id: input.account_id,
-        domain: input.domain,
-        sub_domains: subDomains ?? ['@'],
-        record_type: input.record_type,
-        record_line: input.record_line,
-        ttl: input.ttl,
-        enabled: input.enabled,
-        cron_expr: input.cron_expr,
-        notify_on_change: input.notify_on_change,
-      })
-      return { kind: 'created', result }
-    },
-    onSuccess: async (outcome) => {
+    mutationFn: async ({ id, input }: { id?: number; input: TaskInput }) =>
+      id === undefined ? createTask(input) : updateTask(id, input),
+    onSuccess: async (saved) => {
       await invalidate()
       setDialogOpen(false)
-      if (outcome.kind === 'created') {
-        const { created, skipped } = outcome.result
-        if (created === 0) {
-          // Nothing was added: an all-duplicate list is information, not a
-          // success, and "Created 0 tasks" reads like a bug.
-          toast.info(t('tasks.batchNothingCreated'))
-          return
-        }
-        const message =
-          t('tasks.batchCreated', { count: created }) +
-          (skipped > 0 ? t('tasks.batchSkipped', { count: skipped }) : '')
-        toast.success(message)
-        return
-      }
-      toast.success(t('tasks.saved', { host: hostOf(outcome.task) }))
+      toast.success(t('tasks.saved', { host: hostLabel(saved) }))
     },
+    onError: (error) => handleServerError(error, t('tasks.saveFailed')),
   })
 
   const { mutateAsync: toggle } = useMutation({
@@ -147,7 +104,7 @@ export function Tasks() {
     onSuccess: async (task) => {
       await invalidate()
       toast.success(
-        t(task.enabled ? 'tasks.resumedFor' : 'tasks.pausedFor', { host: hostOf(task) })
+        t(task.enabled ? 'tasks.resumedFor' : 'tasks.pausedFor', { host: hostLabel(task) })
       )
     },
   })
@@ -156,10 +113,12 @@ export function Tasks() {
     mutationFn: (id: number) => runTask(id),
     onSuccess: async (result) => {
       await Promise.all([invalidate(), queryClient.invalidateQueries({ queryKey: ['history'] })])
+      const task = tasks.find((item) => item.id === result.task_id)
+      const host = task ? hostLabel(task) : `#${result.task_id}`
       if (result.status === 'FAIL') {
         toast.error(
           t('tasks.runFailedResult', {
-            host: hostOf(result),
+            host,
             reason: result.message || t('tasks.runFailedReason'),
           })
         )
@@ -167,8 +126,11 @@ export function Tasks() {
       }
       toast.success(
         result.changed
-          ? t('tasks.runChanged', { host: hostOf(result), ip: result.new_ip })
-          : t('tasks.runUnchanged', { host: hostOf(result) })
+          ? t('tasks.runChangedCount', {
+              host,
+              count: (result.records ?? []).filter((row) => row.changed).length,
+            })
+          : t('tasks.runUnchanged', { host })
       )
     },
     // A manual run that fails on the wire has no other reporter: Run all
@@ -177,7 +139,7 @@ export function Tasks() {
       const task = tasks.find((item) => item.id === id)
       handleServerError(
         error,
-        task ? t('tasks.runFailedOne', { host: hostOf(task) }) : t('tasks.runFailedMany', { id })
+        task ? t('tasks.runFailedOne', { host: hostLabel(task) }) : t('tasks.runFailedMany', { id })
       )
     },
   })
@@ -298,12 +260,7 @@ export function Tasks() {
         saving={saving}
         onSubmit={async (input) => {
           try {
-            const id = editing?.id
-            await save({
-              id,
-              input,
-              subDomains: id ? undefined : parseSubDomains(input.sub_domain),
-            })
+            await save({ id: editing?.id, input })
           } catch {
             // Swallowed: the global mutation handler has already reported the
             // failure, with the server's own wording, and the dialog is left
@@ -322,7 +279,7 @@ export function Tasks() {
         title={
           removing?.length === 1
             ? t('tasks.stopWatching', {
-                host: `${removing[0]?.sub_domain || '@'}.${removing[0]?.domain}`,
+                host: removing[0] ? hostLabel(removing[0]) : '',
               })
             : t('tasks.removeMany', { count: removing?.length ?? 0 })
         }

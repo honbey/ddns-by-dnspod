@@ -4,9 +4,7 @@ import { returnPathOf, safeReturnPath } from './redirect'
 describe('safeReturnPath', () => {
   it('keeps a path on this origin', () => {
     expect(safeReturnPath('/tasks')).toBe('/tasks')
-    expect(safeReturnPath('/settings/appearance?tab=layout')).toBe(
-      '/settings/appearance?tab=layout'
-    )
+    expect(safeReturnPath('/me/appearance?tab=layout')).toBe('/me/appearance?tab=layout')
   })
 
   it('refuses anything that leaves the origin', () => {

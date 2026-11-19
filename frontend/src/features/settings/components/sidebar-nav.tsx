@@ -26,7 +26,7 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
   const navigate = useNavigate()
   // Derived from the location rather than remembered from the last choice, so
   // the section follows a back button or a click in the desktop sidebar too.
-  const val = pathname ?? '/settings'
+  const val = pathname ?? '/me/profile'
 
   const handleSelect = (e: string) => {
     navigate({ to: e })
@@ -69,11 +69,11 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
                 pathname === item.href
                   ? 'bg-muted hover:bg-accent'
                   : 'hover:bg-accent hover:underline',
-                'justify-start'
+                'justify-start whitespace-normal'
               )}
             >
               <span className='me-2'>{item.icon}</span>
-              {item.title}
+              <span className='min-w-0 text-start'>{item.title}</span>
             </Link>
           ))}
         </nav>

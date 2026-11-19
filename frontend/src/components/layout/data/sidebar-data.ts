@@ -4,9 +4,8 @@ import {
   KeyRound,
   LayoutDashboard,
   ListChecks,
-  Palette,
-  Settings,
-  UserCog,
+  Network,
+  Settings2,
 } from 'lucide-react'
 import { AccountIcon, CertificateIcon, DomainIcon } from '@/components/icons/nav-icons'
 import { type SidebarData } from '../types'
@@ -14,9 +13,11 @@ import { type SidebarData } from '../types'
 /**
  * What is reachable from the sidebar.
  *
- * Everything a person would act on lives in the header instead: the bottom of
- * the sidebar names who is signed in, and the account menu in the top right is
- * the only place with anything to click.
+ * The first group is the work itself. The second is credentials and API
+ * access. The third is a single collapsible "Settings" menu for deployment
+ * configuration - notifications and detection sources - which is global and
+ * therefore not part of personal settings. Personal settings are not here:
+ * the footer user and the profile menu already lead to them.
  *
  * The titles are message keys, not text - see `NavGroup` for why the
  * translation has to happen at render.
@@ -36,14 +37,14 @@ export const sidebarData: SidebarData = {
           icon: DomainIcon,
         },
         {
-          titleKey: 'nav.certificates',
-          url: '/certificates',
-          icon: CertificateIcon,
-        },
-        {
           titleKey: 'nav.tasks',
           url: '/tasks',
           icon: ListChecks,
+        },
+        {
+          titleKey: 'nav.certificates',
+          url: '/certificates',
+          icon: CertificateIcon,
         },
         {
           titleKey: 'nav.history',
@@ -53,7 +54,6 @@ export const sidebarData: SidebarData = {
       ],
     },
     {
-      titleKey: 'nav.configuration',
       items: [
         {
           titleKey: 'nav.accounts',
@@ -68,26 +68,20 @@ export const sidebarData: SidebarData = {
       ],
     },
     {
-      titleKey: 'nav.other',
       items: [
         {
-          titleKey: 'nav.notifications',
-          url: '/notifications',
-          icon: BellRing,
-        },
-        {
-          titleKey: 'nav.settings',
-          icon: Settings,
+          titleKey: 'nav.settingsGroup',
+          icon: Settings2,
           items: [
             {
-              titleKey: 'nav.profile',
-              url: '/settings',
-              icon: UserCog,
+              titleKey: 'nav.notifications',
+              url: '/settings/notifications',
+              icon: BellRing,
             },
             {
-              titleKey: 'nav.appearance',
-              url: '/settings/appearance',
-              icon: Palette,
+              titleKey: 'nav.ipPool',
+              url: '/settings/ip-pool',
+              icon: Network,
             },
           ],
         },

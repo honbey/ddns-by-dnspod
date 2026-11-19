@@ -24,8 +24,8 @@ export function NavUser({ user }: NavUserProps) {
   return (
     <SidebarMenu>
       <SidebarMenuItem>
-        <SidebarMenuButton size='lg' asChild tooltip={t('nav.settings')}>
-          <Link to='/settings'>
+        <SidebarMenuButton size='lg' asChild tooltip={t('nav.profile')}>
+          <Link to='/me/profile'>
             <Avatar className='h-8 w-8 rounded-lg'>
               <AvatarFallback className='rounded-lg'>{initials}</AvatarFallback>
             </Avatar>

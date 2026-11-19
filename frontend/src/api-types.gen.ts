@@ -72,6 +72,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/ip-pool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The IP detection sources, in the order the detector walks them. */
+        get: operations["listIPSources"];
+        put?: never;
+        /** Add one detection source and apply the pool without a restart. */
+        post: operations["createIPSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/ip-pool/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Edit one detection source and apply the pool without a restart. */
+        put: operations["updateIPSource"];
+        post?: never;
+        /** Remove one detection source. Refused when it is the last enabled one. */
+        delete: operations["deleteIPSource"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/accounts": {
         parameters: {
             query?: never;
@@ -332,23 +370,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/ddns/tasks/batch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Creates one task per sub domain and skips the ones that already exist. */
-        post: operations["batchCreateTasks"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/ddns/tasks/{id}": {
         parameters: {
             query?: never;
@@ -446,7 +467,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The address timeline, newest first. Unlike the chart endpoint this includes the baseline row of each family and carries pagination. */
+        /** The address timeline, newest first. Each row is one address and when it took effect, with how long it lasted once replaced. */
         get: operations["listIPHistory"];
         put?: never;
         post?: never;
@@ -480,7 +501,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recent public address changes, oldest first so a chart reads left to right. The first address of a family is a baseline and is excluded. */
+        /** Recent public address periods, oldest first so a chart reads left to right. The address still in place carries no duration yet. */
         get: operations["listIPChanges"];
         put?: never;
         post?: never;
@@ -538,6 +559,40 @@ export interface paths {
         /** Delivers one throwaway message, the only way to know it works. */
         post: operations["testChannel"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notify/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTemplates"];
+        put?: never;
+        post: operations["createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notify/templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateTemplate"];
+        post?: never;
+        delete: operations["deleteTemplate"];
         options?: never;
         head?: never;
         patch?: never;
@@ -692,7 +747,7 @@ export interface components {
         Error: {
             error: string;
             /** @enum {string} */
-            code?: "no_account" | "duplicate_task";
+            code?: "no_account" | "duplicate_task" | "channel_in_use" | "template_in_use";
             request_id?: string;
         };
         FrontendConfig: {
@@ -820,7 +875,8 @@ export interface components {
             id: number;
             account_id: number;
             domain: string;
-            sub_domain: string;
+            /** @description Subdomains this one task keeps pointed at the same address; @ is the apex. */
+            hosts: string[];
             record_type: string;
             record_line: string;
             ttl: number;
@@ -833,13 +889,15 @@ export interface components {
             last_message: string;
             fail_count: number;
             notify_on_change: boolean;
+            notifications: components["schemas"]["NotifyBindingView"][];
             created_at: string;
             updated_at: string;
         };
         TaskInput: {
             account_id: number;
             domain: string;
-            sub_domain: string;
+            /** @description Subdomains kept pointed at the same address; an empty string means @. */
+            hosts: string[];
             /**
              * @description Only address records are kept up to date.
              * @enum {string}
@@ -850,6 +908,8 @@ export interface components {
             enabled?: boolean;
             cron_expr?: string;
             notify_on_change?: boolean;
+            /** @description Omitted keeps the stored bindings on update; a new task starts with none. */
+            notifications?: components["schemas"]["NotifyBindingInput"][];
         };
         ImportInput: {
             group_id: number;
@@ -863,30 +923,8 @@ export interface components {
             enabled?: boolean;
         };
         ImportResult: {
-            created: number;
-            skipped: number;
-            task_ids: number[];
-        };
-        BatchTaskInput: {
-            account_id: number;
-            domain: string;
-            /** @description One task per entry, at most 100; the caller has already split and trimmed them. */
-            sub_domains: string[];
-            /**
-             * @description Only address records are kept up to date.
-             * @enum {string}
-             */
-            record_type?: "A" | "AAAA";
-            record_line?: string;
-            ttl?: number;
-            enabled?: boolean;
-            cron_expr?: string;
-            notify_on_change?: boolean;
-        };
-        TaskBatchResult: {
-            created: number;
-            /** @description Hosts that already had a task. */
-            skipped: number;
+            created_hosts: number;
+            skipped_hosts: number;
             task_ids: number[];
         };
         IPHistoryImportError: {
@@ -910,11 +948,20 @@ export interface components {
         };
         RunResult: {
             task_id: number;
-            domain: string;
+            status: string;
+            /** @description At least one host was updated. */
+            changed: boolean;
+            message: string;
+            records: components["schemas"]["RunRecord"][];
+        };
+        RunRecord: {
+            task_id?: number;
+            domain?: string;
             sub_domain: string;
             record_type: string;
-            old_ip: string;
-            new_ip: string;
+            record_id?: number | null;
+            old_ip?: string;
+            new_ip?: string;
             status: string;
             message: string;
             changed: boolean;
@@ -934,22 +981,24 @@ export interface components {
             duration_sec?: number | null;
             created_at: string;
         };
-        IPChangePoint: {
+        IPHistoryPoint: {
             time: string;
             family: string;
-            old_ip: string;
-            new_ip: string;
+            ip: string;
+            /** @description How long the address was in place; null while it is still current. */
             duration_sec?: number | null;
         };
-        IPChange: {
+        IPHistory: {
             id: number;
             /** @enum {string} */
             family: "v4" | "v6";
-            /** @description Empty on the first row of a family, which is only a baseline. */
-            old_ip: string;
-            new_ip: string;
+            ip: string;
+            /** @description How long the address was in place; null while it is still current. */
             duration_sec?: number | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When this address took effect.
+             */
             created_at: string;
         };
         NotifyChannel: {
@@ -957,7 +1006,7 @@ export interface components {
             name: string;
             type: string;
             enabled: boolean;
-            /** @description JSON text; its shape depends on the type. */
+            /** @description JSON text of the transport settings; its shape depends on the type. */
             config: string;
             created_at: string;
             updated_at: string;
@@ -968,6 +1017,47 @@ export interface components {
             enabled?: boolean;
             config: {
                 [key: string]: unknown;
+            };
+        };
+        NotifyTemplate: {
+            id: number;
+            name: string;
+            /** @enum {string} */
+            event: "ddns" | "certificate";
+            /** @description Go text/template over the message; it renders the body only. */
+            body: string;
+            created_at: string;
+            updated_at: string;
+        };
+        NotifyTemplateInput: {
+            name: string;
+            /** @enum {string} */
+            event: "ddns" | "certificate";
+            body: string;
+        };
+        NotifyBindingInput: {
+            channel_id: number;
+            template_id: number;
+            /** @description Subject override; empty uses the built-in title. */
+            title?: string;
+            /** @description Comma-separated tags; ntfy sends them as a header, webhook templates can read {{.Tags}}. */
+            tags?: string;
+            headers?: {
+                [key: string]: string;
+            };
+        };
+        NotifyBindingView: {
+            channel_id: number;
+            channel_name: string;
+            channel_type: string;
+            template_id: number;
+            template_name: string;
+            /** @enum {string} */
+            template_event: "ddns" | "certificate";
+            title: string;
+            tags: string;
+            headers: {
+                [key: string]: string;
             };
         };
         Certificate: {
@@ -983,6 +1073,7 @@ export interface components {
             /** @description Days before expiry to renew; 0 uses acme.renew_before_days. */
             renew_before_days: number;
             notify_on_issue: boolean;
+            notifications: components["schemas"]["NotifyBindingView"][];
             last_issued_at?: string | null;
             not_after?: string | null;
             last_status: string;
@@ -1000,6 +1091,8 @@ export interface components {
             renew_cron?: string;
             renew_before_days?: number;
             notify_on_issue?: boolean;
+            /** @description Omitted keeps the stored bindings on update; a new certificate starts with none. */
+            notifications?: components["schemas"]["NotifyBindingInput"][];
         };
         APIKey: {
             id: number;
@@ -1023,11 +1116,31 @@ export interface components {
             account_id: number;
             enabled?: boolean;
         };
-        PublicIP: {
-            ip: string;
-            family: string;
-            available: boolean;
-            message?: string;
+        IPSource: {
+            id: number;
+            /** @description Display name of the source. */
+            name: string;
+            url: string;
+            /** @enum {string} */
+            family: "v4" | "v6";
+            /** @description Dotted JSON path to the address (e.g. `data.ip`); empty means the response body is the address itself. */
+            path: string;
+            /** @description Only enabled sources are probed. */
+            status: boolean;
+            comment: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        IPSourceInput: {
+            name: string;
+            url: string;
+            /** @enum {string} */
+            family: "v4" | "v6";
+            path?: string;
+            status?: boolean;
+            comment?: string;
         };
         PagedAccount: components["schemas"]["Paged"] & {
             items: components["schemas"]["Account"][];
@@ -1041,6 +1154,9 @@ export interface components {
         PagedNotifyChannel: components["schemas"]["Paged"] & {
             items: components["schemas"]["NotifyChannel"][];
         };
+        PagedNotifyTemplate: components["schemas"]["Paged"] & {
+            items: components["schemas"]["NotifyTemplate"][];
+        };
         PagedDnsRecord: components["schemas"]["Paged"] & {
             items: components["schemas"]["DnsRecord"][];
         };
@@ -1050,8 +1166,8 @@ export interface components {
         PagedHistoryEntry: components["schemas"]["Paged"] & {
             items: components["schemas"]["HistoryEntry"][];
         };
-        PagedIPChange: components["schemas"]["Paged"] & {
-            items: components["schemas"]["IPChange"][];
+        PagedIPHistory: components["schemas"]["Paged"] & {
+            items: components["schemas"]["IPHistory"][];
         };
         EnvelopeOfPagedAccount: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["PagedAccount"];
@@ -1064,6 +1180,12 @@ export interface components {
         };
         EnvelopeOfPagedNotifyChannel: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["PagedNotifyChannel"];
+        };
+        EnvelopeOfPagedNotifyTemplate: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["PagedNotifyTemplate"];
+        };
+        EnvelopeOfNotifyTemplate: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["NotifyTemplate"];
         };
         EnvelopeOfAccount: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["Account"];
@@ -1095,17 +1217,14 @@ export interface components {
         EnvelopeOfImportResult: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["ImportResult"];
         };
-        EnvelopeOfTaskBatchResult: components["schemas"]["Envelope"] & {
-            data?: components["schemas"]["TaskBatchResult"];
-        };
         EnvelopeOfRunResult: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["RunResult"];
         };
-        EnvelopeOfIPChangePointList: components["schemas"]["Envelope"] & {
-            data?: components["schemas"]["IPChangePoint"][];
+        EnvelopeOfIPHistoryPointList: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["IPHistoryPoint"][];
         };
-        EnvelopeOfPagedIPChange: components["schemas"]["Envelope"] & {
-            data?: components["schemas"]["PagedIPChange"];
+        EnvelopeOfPagedIPHistory: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["PagedIPHistory"];
         };
         EnvelopeOfIPHistoryImportResult: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["IPHistoryImportResult"];
@@ -1122,8 +1241,20 @@ export interface components {
         EnvelopeOfAPIKeyCreated: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["APIKeyCreated"];
         };
-        EnvelopeOfPublicIP: components["schemas"]["Envelope"] & {
-            data?: components["schemas"]["PublicIP"];
+        Deleted: {
+            deleted: number;
+        };
+        PagedIPSource: components["schemas"]["Paged"] & {
+            items: components["schemas"]["IPSource"][];
+        };
+        EnvelopeOfDeleted: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["Deleted"];
+        };
+        EnvelopeOfIPSource: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["IPSource"];
+        };
+        EnvelopeOfIPSourceList: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["PagedIPSource"];
         };
     };
     responses: {
@@ -1147,6 +1278,15 @@ export interface components {
         };
         /** @description The request is valid but collides with existing state. */
         Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The addressed row does not exist. */
+        NotFound: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1322,6 +1462,110 @@ export interface operations {
             /** @description ok */
             200: components["responses"]["Data"];
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    listIPSources: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                page_size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfIPSourceList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createIPSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IPSourceInput"];
+            };
+        };
+        responses: {
+            /** @description created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfIPSource"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    updateIPSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IPSourceInput"];
+            };
+        };
+        responses: {
+            /** @description saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfIPSource"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteIPSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfDeleted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listAccounts: {
@@ -1803,32 +2047,6 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
-    batchCreateTasks: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["BatchTaskInput"];
-            };
-        };
-        responses: {
-            /** @description ok */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeOfTaskBatchResult"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-        };
-    };
     getTask: {
         parameters: {
             query?: never;
@@ -2013,7 +2231,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeOfPagedIPChange"];
+                    "application/json": components["schemas"]["EnvelopeOfPagedIPHistory"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -2070,7 +2288,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeOfIPChangePointList"];
+                    "application/json": components["schemas"]["EnvelopeOfIPHistoryPointList"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -2185,6 +2403,104 @@ export interface operations {
             200: components["responses"]["NullData"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    listTemplates: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                page_size?: components["parameters"]["PageSize"];
+                event?: "ddns" | "certificate";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfPagedNotifyTemplate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["NotifyTemplateInput"];
+            };
+        };
+        responses: {
+            /** @description created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfNotifyTemplate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["NotifyTemplateInput"];
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfNotifyTemplate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["NullData"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
         };
     };
     listCertificates: {

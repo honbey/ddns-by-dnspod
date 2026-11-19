@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
@@ -6,14 +6,15 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
 import { Loader2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { listAccounts } from '@/features/accounts/api'
 import { listDomains } from '@/features/domains/api'
 import { listRecordLines } from '@/features/records/api'
 import { type TaskInput } from '@/features/tasks/api'
 import { describeCron, isValidCron, RECORD_TYPES, taskCronPresets, TTL_OPTIONS } from '@/lib/cron'
-import { MAX_BATCH_ITEMS } from '@/lib/limits'
+import { fitsTaskHosts, MAX_TASK_HOSTS } from '@/lib/limits'
 import { type DDNSTask } from '@/lib/types'
-import { fitsSubDomainBatch } from '../subdomains'
+import { parseHosts } from '../hosts'
 import { FieldHelp } from '@/components/field-help'
 import { Button } from '@/components/ui/button'
 import {
@@ -42,26 +43,30 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { NotificationBindingsField } from '@/features/notifications/components/notification-bindings-field'
+import {
+  bindingsFrom,
+  bindingsToInput,
+  validateBindings,
+  type BindingValue,
+} from '@/features/notifications/components/binding-types'
 
 /** Checked field by field in lib/cron, the way the scheduler reads it. */
 
 /**
  * Built per render so the validation messages are translated too.
  */
-function taskSchema(t: TFunction, multiple: boolean) {
+function taskSchema(t: TFunction) {
   return z.object({
     account_id: z.number().int().positive(t('common.selectAccount')),
     domain: z.string().trim().min(1, t('tasks.domainRequired')),
-    // Editing one row has one host; adding can take a space or comma separated
-    // list, but only up to the same cap the batch endpoint enforces.
-    sub_domain: multiple
-      ? z
-          .string()
-          .trim()
-          .refine(fitsSubDomainBatch, {
-            message: t('tasks.tooManySubdomains', { max: MAX_BATCH_ITEMS }),
-          })
-      : z.string().trim(),
+    // One task owns every host typed here; the server enforces the same cap.
+    hosts: z
+      .string()
+      .trim()
+      .refine((value) => fitsTaskHosts(parseHosts(value).length), {
+        message: t('tasks.tooManyHosts', { max: MAX_TASK_HOSTS }),
+      }),
     record_type: z.enum(RECORD_TYPES),
     record_line: z.string(),
     ttl: z.number().int().positive(),
@@ -80,7 +85,7 @@ type FormValues = z.infer<ReturnType<typeof taskSchema>>
 const EMPTY: FormValues = {
   account_id: 0,
   domain: '',
-  sub_domain: '',
+  hosts: '',
   record_type: 'A',
   record_line: '',
   ttl: 600,
@@ -94,7 +99,7 @@ function valuesFor(task: DDNSTask | null): FormValues {
   return {
     account_id: task.account_id,
     domain: task.domain,
-    sub_domain: task.sub_domain,
+    hosts: task.hosts.join(' '),
     record_type: (RECORD_TYPES as readonly string[]).includes(task.record_type)
       ? (task.record_type as FormValues['record_type'])
       : 'A',
@@ -124,13 +129,17 @@ type TaskDialogProps = {
  */
 export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskDialogProps) {
   const { t } = useTranslation()
+  const [bindings, setBindings] = useState<BindingValue[]>([])
   const form = useForm<FormValues>({
-    resolver: zodResolver(taskSchema(t, task === null)),
+    resolver: zodResolver(taskSchema(t)),
     defaultValues: EMPTY,
   })
 
   useEffect(() => {
-    if (open) form.reset(valuesFor(task))
+    if (open) {
+      form.reset(valuesFor(task))
+      setBindings(bindingsFrom(task?.notifications ?? []))
+    }
   }, [open, task, form])
 
   const domain = form.watch('domain')
@@ -161,16 +170,22 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
   const knownDomains = domains.data ?? []
 
   function submit(values: FormValues) {
+    const problem = validateBindings(bindings, t)
+    if (problem) {
+      toast.error(problem)
+      return
+    }
     void onSubmit({
       account_id: values.account_id,
       domain: values.domain,
-      sub_domain: values.sub_domain,
+      hosts: parseHosts(values.hosts),
       record_type: values.record_type,
       record_line: values.record_line,
       ttl: values.ttl,
       cron_expr: values.cron_expr.trim(),
       enabled: values.enabled,
       notify_on_change: values.notify_on_change,
+      notifications: bindingsToInput(bindings),
     })
   }
 
@@ -287,18 +302,26 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
               <div className='grid items-start gap-4 sm:grid-cols-[1fr_1fr_9rem]'>
                 <FormField
                   control={form.control}
-                  name='sub_domain'
+                  name='hosts'
                   render={({ field }) => (
                     <FormItem>
                       <div className='flex items-center gap-1.5'>
-                        <FormLabel>{t('tasks.subdomainLabel')}</FormLabel>
-                        <FieldHelp field={t('tasks.subdomainLabel')}>
-                          {task ? t('tasks.subdomainHint') : t('tasks.subdomainMultiHint')}
-                        </FieldHelp>
+                        <FormLabel>{t('tasks.hostsLabel')}</FormLabel>
+                        <FieldHelp field={t('tasks.hostsLabel')}>{t('tasks.hostsHint')}</FieldHelp>
                       </div>
                       <FormControl>
-                        <Input placeholder={t('tasks.subdomainPlaceholder')} {...field} />
+                        <Input placeholder={t('tasks.hostsPlaceholder')} {...field} />
                       </FormControl>
+                      <div className='flex flex-wrap gap-1'>
+                        {parseHosts(field.value).map((host) => (
+                          <span
+                            key={host}
+                            className='rounded-md border bg-muted px-1.5 py-0.5 font-mono text-xs'
+                          >
+                            {host}
+                          </span>
+                        ))}
+                      </div>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -419,6 +442,8 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                   )}
                 />
               </div>
+
+              <NotificationBindingsField value={bindings} onChange={setBindings} event='ddns' />
             </div>
 
             <SheetFooter className='border-t'>

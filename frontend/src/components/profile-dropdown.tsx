@@ -70,13 +70,13 @@ export function ProfileDropdown() {
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem asChild>
-              <Link to='/settings'>
+              <Link to='/me/profile'>
                 <UserCog />
                 {t('nav.profile')}
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
-              <Link to='/settings/appearance'>
+              <Link to='/me/appearance'>
                 <Palette />
                 {t('nav.appearance')}
               </Link>

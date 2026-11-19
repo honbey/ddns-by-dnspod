@@ -78,17 +78,17 @@ func TestRenderBodyRejectsBrokenTemplate(t *testing.T) {
 func TestSendNtfyRequiresServerAndTopic(t *testing.T) {
 	s := New(nil, Config{})
 
-	if err := s.SendNtfy(NtfyConfig{}, Message{}); err == nil {
+	if err := s.SendNtfy(NtfyConfig{}, Message{}, Extras{}); err == nil {
 		t.Error("missing server must be rejected")
 	}
-	if err := s.SendNtfy(NtfyConfig{Server: "https://ntfy.example.com"}, Message{}); err == nil {
+	if err := s.SendNtfy(NtfyConfig{Server: "https://ntfy.example.com"}, Message{}, Extras{}); err == nil {
 		t.Error("missing topic must be rejected")
 	}
 }
 
 func TestSendWebhookRequiresURL(t *testing.T) {
 	s := New(nil, Config{})
-	if err := s.SendWebhook(WebhookConfig{}, Message{}); err == nil {
+	if err := s.SendWebhook(WebhookConfig{}, Message{}, Extras{}); err == nil {
 		t.Error("missing url must be rejected")
 	}
 }

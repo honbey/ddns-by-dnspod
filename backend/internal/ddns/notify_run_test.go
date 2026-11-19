@@ -20,6 +20,7 @@ import (
 
 func changedRow(sub, oldIP, newIP string) *Result {
 	return &Result{
+		TaskID:     1,
 		Domain:     "example.com",
 		SubDomain:  sub,
 		RecordType: "A",
@@ -34,6 +35,7 @@ func changedRow(sub, oldIP, newIP string) *Result {
 
 func failedRow(sub, ip, reason string) *Result {
 	return &Result{
+		TaskID:     1,
 		Domain:     "example.com",
 		SubDomain:  sub,
 		RecordType: "A",
@@ -166,6 +168,31 @@ func TestNotifyRunSendsOneRequestForManyChanges(t *testing.T) {
 	if err := st.DB().Create(&channel).Error; err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
+	// An empty template body keeps the default JSON payload, which is what this
+	// test inspects.
+	template := model.NotifyTemplate{Name: "plain", Event: model.NotifyEventDDNS}
+	if err := st.DB().Create(&template).Error; err != nil {
+		t.Fatalf("create template: %v", err)
+	}
+	// The notification list lives on the task row now; notifyRun loads the
+	// task by the id the results carry. The task needs a real account for the
+	// foreign key.
+	account := model.Account{Name: "test", SecretID: "id", SecretKey: "key"}
+	if err := st.DB().Create(&account).Error; err != nil {
+		t.Fatalf("create account: %v", err)
+	}
+	task := model.DDNSTask{
+		AccountID: account.ID,
+		Domain:    "example.com",
+		Hosts:     model.HostList{"@"},
+		Notifications: model.NotificationList{{
+			ChannelID: channel.ID, TemplateID: template.ID,
+		}},
+	}
+	task.ID = 1
+	if err := st.DB().Create(&task).Error; err != nil {
+		t.Fatalf("create task: %v", err)
+	}
 
 	e := NewExecutor(st,
 		ipdetect.NewWithJSON(nil, nil, nil, nil, 1),
@@ -188,5 +215,33 @@ func TestNotifyRunSendsOneRequestForManyChanges(t *testing.T) {
 	}
 	if !strings.Contains(bodies[0], `"records"`) {
 		t.Fatalf("the payload does not carry the per-record list: %s", bodies[0])
+	}
+}
+
+// A failure threshold announces the whole attempt, unchanged rows included, so
+// those rows reach the message builder. They watched, they did not move: the
+// counts must leave them out of "updated".
+func TestBuildRunMessageDoesNotCountUnchangedRowsAsUpdated(t *testing.T) {
+	unchanged := &Result{
+		TaskID:     1,
+		Domain:     "example.com",
+		SubDomain:  "old",
+		RecordType: "A",
+		OldIP:      "1.2.3.4",
+		NewIP:      "1.2.3.4",
+		Status:     model.StatusSKIP,
+		Message:    "IP unchanged (1.2.3.4)",
+		notify:     true,
+	}
+	msg, ok := buildRunMessage([]*Result{
+		changedRow("home", "1.2.3.4", "5.6.7.8"),
+		unchanged,
+		failedRow("dead", "5.6.7.8", "the record could not be updated"),
+	})
+	if !ok {
+		t.Fatal("the rows asked to be announced")
+	}
+	if msg.Title != "DDNS update: 1 updated, 1 failed" {
+		t.Fatalf("title = %q, want the counts to leave the unchanged row out", msg.Title)
 	}
 }

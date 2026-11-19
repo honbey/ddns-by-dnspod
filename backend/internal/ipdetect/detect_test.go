@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestExtractJSONPath(t *testing.T) {
@@ -121,6 +122,54 @@ func TestDetectReportsWhenEverySourceFails(t *testing.T) {
 	d := New([]string{"http://127.0.0.1:1"}, nil, 5)
 	if _, err := d.Detect(context.Background(), V4); err == nil {
 		t.Fatal("want an error when no source answers")
+	}
+}
+
+// Concurrent callers for one family share a single walk of the pool: Run All
+// fires several task runs at once, and they all want the same address.
+func TestConcurrentDetectSharesOneWalk(t *testing.T) {
+	var hits int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Only the walk that starts first is held; a second walk would answer
+		// at once and with a different address, which the assertions catch.
+		if atomic.AddInt32(&hits, 1) == 1 {
+			close(started)
+			<-release
+			fmt.Fprint(w, "1.2.3.4")
+			return
+		}
+		fmt.Fprint(w, "9.9.9.9")
+	}))
+	defer source.Close()
+
+	d := New([]string{source.URL}, nil, 5)
+
+	results := make(chan string, 2)
+	call := func() {
+		ip, err := d.Detect(context.Background(), V4)
+		if err != nil {
+			results <- "err: " + err.Error()
+			return
+		}
+		results <- ip
+	}
+	go call()
+	<-started
+	go call()
+	// Time for the second caller to reach the walk in progress before it ends.
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+
+	for i := 0; i < 2; i++ {
+		if got := <-results; got != "1.2.3.4" {
+			t.Fatalf("caller %d got %q, want the shared answer", i+1, got)
+		}
+	}
+	if n := atomic.LoadInt32(&hits); n != 1 {
+		t.Fatalf("the source was hit %d time(s), want one shared walk", n)
 	}
 }
 

@@ -129,7 +129,7 @@ func (s *Scheduler) Reload() error {
 }
 
 // RunNow triggers a task manually and returns the result synchronously
-func (s *Scheduler) RunNow(id uint) (*Result, error) {
+func (s *Scheduler) RunNow(id uint) (*TaskRun, error) {
 	var task model.DDNSTask
 	if err := s.store.DB().First(&task, id).Error; err != nil {
 		return nil, fmt.Errorf("task not found (id=%d): %w", id, err)

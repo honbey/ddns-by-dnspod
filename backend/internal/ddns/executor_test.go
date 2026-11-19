@@ -104,7 +104,7 @@ func TestARunThatWasCancelledRecordsNoFailure(t *testing.T) {
 	task := model.DDNSTask{
 		AccountID:  account.ID,
 		Domain:     "example.com",
-		SubDomain:  "home",
+		Hosts:      model.HostList{"home"},
 		RecordType: "A",
 	}
 	if err := st.DB().Create(&task).Error; err != nil {

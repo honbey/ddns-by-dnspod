@@ -79,32 +79,9 @@ dnspod:
   timeout: 30
 
 ipdetect:
-  # Address pools are entirely configured here; an empty pool means detection fails.
-  # Within a family, sources are tried in order: plain text first, then JSON.
-  # timeout is the per-source limit.
+  # Detection sources live in the database (Settings -> IP pool) and are edited
+  # in the UI; timeout is the per-source limit.
   timeout: 30
-  # IPv4 pool.
-  v4:
-    - "https://api.ipify.org"
-    - "http://ipv4.ip.sb"
-    - "http://api-ipv4.ip.sb"
-    - "https://v4.ident.me"
-    - "https://v4.tnedi.me"
-    - "https://ipv4.icanhazip.com"
-  # IPv6 pool, for AAAA records.
-  v6:
-    - "https://api6.ipify.org"
-    - "https://v6.ident.me"
-    - "https://ipv6.icanhazip.com"
-  # JSON sources; path locates the IP field from the root (nestable), defaulting to "ip".
-  v4_json:
-    - url: "https://ipv4.jsonip.com"
-      path:
-        - "ip"
-  v6_json:
-    - url: "https://ipv6.jsonip.com"
-      path:
-        - "ip"
 
 scheduler:
   enabled: true

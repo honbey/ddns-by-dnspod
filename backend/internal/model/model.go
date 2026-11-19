@@ -60,7 +60,7 @@ type DDNSTask struct {
 	AccountID      uint       `json:"account_id" gorm:"index;not null"`
 	Account        *Account   `json:"account,omitempty" gorm:"foreignKey:AccountID;references:ID"`
 	Domain         string     `json:"domain" gorm:"size:128;not null"`
-	SubDomain      string     `json:"sub_domain" gorm:"size:128;not null;default:'@'"`
+	Hosts          HostList   `json:"hosts" gorm:"type:text"`
 	RecordType     string     `json:"record_type" gorm:"size:16;not null;default:'A'"`
 	RecordLine     string     `json:"record_line" gorm:"size:64;not null;default:'默认'"`
 	TTL            int        `json:"ttl" gorm:"default:600"`
@@ -73,8 +73,12 @@ type DDNSTask struct {
 	LastMessage    string     `json:"last_message" gorm:"size:512"`
 	FailCount      int        `json:"fail_count" gorm:"default:0"`
 	NotifyOnChange bool       `json:"notify_on_change"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// Notifications is the JSON list of channels this task notifies, with the
+	// template and extras chosen for it. It lives here rather than in a table
+	// of its own: a notification setup is worthless once its task is gone.
+	Notifications NotificationList `json:"-" gorm:"type:text"`
+	CreatedAt     time.Time        `json:"created_at"`
+	UpdatedAt     time.Time        `json:"updated_at"`
 }
 
 // TableName specifies the table name
@@ -84,7 +88,7 @@ func (DDNSTask) TableName() string { return "ddns_tasks" }
 //
 // It is keyed by domain, so with several tasks on the same address family one
 // real address change produces one row per task. The host wide, domain
-// independent timeline lives in PublicIPChange instead.
+// independent timeline lives in PublicIPHistory instead.
 type DDNSHistory struct {
 	ID          uint      `json:"id" gorm:"primarykey"`
 	TaskID      *uint     `json:"task_id" gorm:"index"`
@@ -114,29 +118,36 @@ const (
 	IPFamilyV6 = "v6"
 )
 
-// PublicIPChange is one change of this host's public address, independent of
-// any domain or DDNS task.
+// PublicIPHistory is one period during which this host had one public address,
+// independent of any domain or DDNS task.
 //
 // It exists because DDNSHistory is per task: with N tasks on the same family a
 // single address change used to be written N times, one row per domain, which
 // made "how long did that IP live" impossible to read off the chart.
 //
-// DurationSec is how long the previous address (OldIP) was in place, measured
-// from the moment it was first seen to the moment it changed. It is NULL for
-// the very first row of a family, which only establishes the baseline.
-type PublicIPChange struct {
+// Each row carries the address itself and when it took effect. DurationSec is
+// how long the address stayed in place; it is written when the address is
+// replaced and stays NULL while the address is still current.
+type PublicIPHistory struct {
 	ID          uint      `json:"id" gorm:"primarykey"`
 	Family      string    `json:"family" gorm:"size:8;not null;index"`
-	OldIP       string    `json:"old_ip" gorm:"size:64"`
-	NewIP       string    `json:"new_ip" gorm:"size:64;not null"`
+	IP          string    `json:"ip" gorm:"size:64;not null"`
 	DurationSec *int64    `json:"duration_sec"`
 	CreatedAt   time.Time `json:"created_at" gorm:"index"`
 }
 
 // TableName specifies the table name
-func (PublicIPChange) TableName() string { return "public_ip_changes" }
+func (PublicIPHistory) TableName() string { return "public_ip_history" }
 
-// NotifyChannel is a notification channel. Config holds type specific JSON.
+// Notification events. A template belongs to one of them; a binding inherits
+// the event from the task or certificate that owns it.
+const (
+	NotifyEventDDNS        = "ddns"
+	NotifyEventCertificate = "certificate"
+)
+
+// NotifyChannel is a notification channel. Config holds type specific JSON:
+// only the transport settings live here, never the message.
 type NotifyChannel struct {
 	ID        uint      `json:"id" gorm:"primarykey"`
 	Name      string    `json:"name" gorm:"size:64;not null"`
@@ -149,6 +160,24 @@ type NotifyChannel struct {
 
 // TableName specifies the table name
 func (NotifyChannel) TableName() string { return "notify_channels" }
+
+// IPSource is one public address detection source. Path is an optional dotted
+// JSON path; empty means the response body is the address itself. Only sources
+// with Status set are probed.
+type IPSource struct {
+	ID        uint      `json:"id" gorm:"primarykey"`
+	Name      string    `json:"name" gorm:"size:64;not null"`
+	URL       string    `json:"url" gorm:"size:512;not null"`
+	Family    string    `json:"family" gorm:"size:8;not null;index"`
+	Path      string    `json:"path" gorm:"size:255"`
+	Status    bool      `json:"status" gorm:"default:true"`
+	Comment   string    `json:"comment" gorm:"size:255"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// TableName specifies the table name
+func (IPSource) TableName() string { return "ip_pool" }
 
 // APIKey is a credential for the public REST API under /api/v1.
 //
@@ -223,8 +252,11 @@ type Certificate struct {
 	LastStatus   string     `json:"last_status" gorm:"size:16"`
 	LastMessage  string     `json:"last_message" gorm:"size:512"`
 	FailCount    int        `json:"fail_count" gorm:"default:0"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	// Notifications is the JSON list of channels this certificate notifies,
+	// stored with the owner for the same reason as on a DDNS task.
+	Notifications NotificationList `json:"-" gorm:"type:text"`
+	CreatedAt     time.Time        `json:"created_at"`
+	UpdatedAt     time.Time        `json:"updated_at"`
 }
 
 // TableName specifies the table name
@@ -250,25 +282,6 @@ func EncodeCertificateNames(names []string) (string, error) {
 	}
 	return string(encoded), nil
 }
-
-// ACMEAccount is this deployment's registration at one ACME directory.
-//
-// The key is the account: the CA identifies it by that key alone, so it is
-// stored encrypted exactly like the Tencent Cloud credentials, and losing it
-// means registering again, as a new account.
-type ACMEAccount struct {
-	ID         uint      `json:"id" gorm:"primarykey"`
-	Directory  string    `json:"directory" gorm:"size:255;not null;uniqueIndex"`
-	Email      string    `json:"email" gorm:"size:255"`
-	Key        string    `json:"-" gorm:"size:2048;not null"`
-	KeyHint    string    `json:"key_hint" gorm:"size:32"`
-	AccountURL string    `json:"account_url" gorm:"size:512"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-}
-
-// TableName specifies the table name
-func (ACMEAccount) TableName() string { return "acme_accounts" }
 
 // APIKeyCovers reports whether a key scoped to scope may touch domain.
 //

@@ -160,24 +160,88 @@ type DNSPodConfig struct {
 	Timeout  int    `mapstructure:"timeout"`
 }
 
-// IPEndpoint is an IP detection source that returns a JSON body instead of a
-// bare address. Path names the JSON field holding the address, walked from the
-// root (e.g. Path:["data","ip"] reads {"data":{"ip":"..."}}). An empty path
-// falls back to the "ip" key, matching the common case.
-type IPEndpoint struct {
-	URL  string   `mapstructure:"url"`
-	Path []string `mapstructure:"path"`
+// IPDetectConfig holds public IP detection settings. The sources themselves
+// live in the database (the ip_pool table), edited through the API; only how
+// long one source gets before the pool moves on is set here.
+type IPDetectConfig struct {
+	Timeout int `mapstructure:"timeout"`
 }
 
-// IPDetectConfig holds public IP detection settings, with separate v4 and v6
-// endpoint pools. Plain pools return the bare address; JSON pools return a JSON
-// document with the address under the configured path.
-type IPDetectConfig struct {
-	V4      []string     `mapstructure:"v4"`
-	V6      []string     `mapstructure:"v6"`
-	V4JSON  []IPEndpoint `mapstructure:"v4_json"`
-	V6JSON  []IPEndpoint `mapstructure:"v6_json"`
-	Timeout int          `mapstructure:"timeout"`
+// LegacyIPSource is one detection source as the configuration file used to
+// describe it, before the sources moved into the database.
+//
+// The file is read once, at startup, so a deployment that kept its sources
+// there does not lose them when it upgrades; the rows that land in the table
+// are then the only ones read.
+type LegacyIPSource struct {
+	URL    string
+	Path   []string
+	Family string
+}
+
+// legacyIPSources reads the detection sources of a configuration file that
+// still lists them under ipdetect, in the shape they used to have.
+//
+// The file may name plain sources (a list of URLs) and JSON ones (a list of
+// url/path pairs). Both are read; a source with neither is ignored, because
+// there is nothing to probe.
+func legacyIPSources(v *viper.Viper) []LegacyIPSource {
+	var sources []LegacyIPSource
+
+	for _, family := range []struct {
+		key    string
+		family string
+	}{
+		{"ipdetect.v4", "v4"},
+		{"ipdetect.v6", "v6"},
+	} {
+		for _, url := range v.GetStringSlice(family.key) {
+			url = strings.TrimSpace(url)
+			if url == "" {
+				continue
+			}
+			sources = append(sources, LegacyIPSource{URL: url, Family: family.family})
+		}
+	}
+
+	for _, family := range []struct {
+		key    string
+		family string
+	}{
+		{"ipdetect.v4_json", "v4"},
+		{"ipdetect.v6_json", "v6"},
+	} {
+		var list []struct {
+			URL  string   `mapstructure:"url"`
+			Path []string `mapstructure:"path"`
+		}
+		if err := v.UnmarshalKey(family.key, &list); err != nil {
+			continue
+		}
+		for _, item := range list {
+			url := strings.TrimSpace(item.URL)
+			if url == "" {
+				continue
+			}
+			path := make([]string, 0, len(item.Path))
+			for _, segment := range item.Path {
+				segment = strings.TrimSpace(segment)
+				if segment == "" {
+					continue
+				}
+				path = append(path, segment)
+			}
+			// A JSON source without a path read the "ip" key back then, and
+			// the detector reads the body as plain text now: without the path
+			// the source would answer with a whole document.
+			if len(path) == 0 {
+				path = []string{"ip"}
+			}
+			sources = append(sources, LegacyIPSource{URL: url, Path: path, Family: family.family})
+		}
+	}
+
+	return sources
 }
 
 // SchedulerConfig holds global DDNS scheduler settings
@@ -303,6 +367,12 @@ type Config struct {
 	API       APIConfig       `mapstructure:"api"`
 	ACME      ACMEConfig      `mapstructure:"acme"`
 	Notifier  NotifierConfig  `mapstructure:"notifier"`
+
+	// LegacyIPSources holds the detection sources of a configuration file that
+	// still lists them under ipdetect. They are read once, at startup, so an
+	// upgraded deployment does not lose the sources it had; the rows that land
+	// in the database are the only ones read afterwards.
+	LegacyIPSources []LegacyIPSource `mapstructure:"-"`
 }
 
 func setDefaults(v *viper.Viper) {
@@ -360,13 +430,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("dnspod.timeout", 30)
 
 	// No built-in address pool: which services are asked for the public address
-	// is a deployment decision, so it lives in the configuration only. See
-	// config.example.yml at the repository root for a working set.
-	v.SetDefault("ipdetect.v4", []string{})
-	v.SetDefault("ipdetect.v6", []string{})
-	v.SetDefault("ipdetect.v4_json", []IPEndpoint{})
-	v.SetDefault("ipdetect.v6_json", []IPEndpoint{})
-	// Per source: how long one service gets before the pool moves on
+	// is a deployment decision, so the sources live in the database and are
+	// edited through the API. Only the per-source timeout is set here.
 	v.SetDefault("ipdetect.timeout", 30)
 
 	v.SetDefault("scheduler.enabled", true)
@@ -410,20 +475,10 @@ func setDefaults(v *viper.Viper) {
 func (c *Config) Validate() []string {
 	var warnings []string
 
-	// Nothing in the code falls back to a built-in pool any more, so an empty
-	// one is not "use the defaults" but "detection can never succeed".
-	if len(c.IPDetect.V4) == 0 && len(c.IPDetect.V4JSON) == 0 {
-		warnings = append(warnings,
-			"ipdetect.v4 and ipdetect.v4_json are both empty: no source is left to detect the public IPv4 address, so every A record task fails")
-	}
-	if len(c.IPDetect.V6) == 0 && len(c.IPDetect.V6JSON) == 0 {
-		warnings = append(warnings,
-			"ipdetect.v6 and ipdetect.v6_json are both empty: no source is left to detect the public IPv6 address, so every AAAA record task fails")
-	}
-
 	// Reported even when verification is off: the setting most likely to be
 	// wrong in exactly that setup is the address pool, which is why the rest of
-	// the checks still run.
+	// the checks still run. The pool itself lives in the database now, and an
+	// empty one is refused when its last source is removed.
 	if c.OIDC.Disabled {
 		warnings = append(warnings,
 			"AUTH_DISABLED=true: no identity check at all, anyone who can reach this port can read and write DNS records")
@@ -556,28 +611,17 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 
+	// The detection sources live in the database now. A configuration file
+	// that still lists them is read once, so an upgraded deployment keeps the
+	// sources it had instead of finding an empty pool.
+	cfg.LegacyIPSources = legacyIPSources(v)
+
 	// Viper cannot reliably turn a single environment variable into a []string,
 	// so the list is read and split here instead of relying on AutomaticEnv.
 	// A variable set to nothing is an instruction to clear the list, not an
 	// absent one: an operator has to be able to end up trusting nobody.
 	if raw, ok := os.LookupEnv("DDNS_NOTIFIER_ALLOW_PRIVATE"); ok {
 		cfg.Notifier.AllowPrivate = splitList(raw)
-	}
-	// The two other list-only blocks: a value such as "https://a.example.com,
-	// https://b.example.com" leaves a leading space on the second entry, which
-	// then fails every probe for no visible reason. Allowing whitespace around
-	// the comma costs nothing and matches what file configuration does.
-	cfg.IPDetect.V4 = trimList(cfg.IPDetect.V4)
-	cfg.IPDetect.V6 = trimList(cfg.IPDetect.V6)
-	// The JSON pools have the same problem on every field: an untrimmed URL
-	// fails every probe, and an untrimmed path never matches a key.
-	for i := range cfg.IPDetect.V4JSON {
-		cfg.IPDetect.V4JSON[i].URL = strings.TrimSpace(cfg.IPDetect.V4JSON[i].URL)
-		cfg.IPDetect.V4JSON[i].Path = trimList(cfg.IPDetect.V4JSON[i].Path)
-	}
-	for i := range cfg.IPDetect.V6JSON {
-		cfg.IPDetect.V6JSON[i].URL = strings.TrimSpace(cfg.IPDetect.V6JSON[i].URL)
-		cfg.IPDetect.V6JSON[i].Path = trimList(cfg.IPDetect.V6JSON[i].Path)
 	}
 
 	// gin panics outside every middleware on a mode it does not recognise, so a

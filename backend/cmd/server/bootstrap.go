@@ -85,7 +85,6 @@ func bootstrapNotifyChannel(st *store.Store) {
 		Username: user,
 		Password: pass,
 		Priority: 3,
-		Tags:     "ddns,dnspod",
 	}
 
 	// The password is stored encrypted and decrypted by notifier at runtime

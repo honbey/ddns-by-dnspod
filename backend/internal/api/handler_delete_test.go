@@ -61,15 +61,13 @@ func newTestServer(t *testing.T, options ...func(*config.Config)) (*Server, *con
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
-	var v4json []ipdetect.Endpoint
-	for _, e := range cfg.IPDetect.V4JSON {
-		v4json = append(v4json, ipdetect.Endpoint{URL: e.URL, Path: e.Path})
+	// The detector walks the ip_pool table now; a fresh test store starts with
+	// no sources, which is enough for the handler tests that use this fixture.
+	var sources []model.IPSource
+	if err := st.DB().Find(&sources).Error; err != nil {
+		t.Fatalf("read ip sources: %v", err)
 	}
-	var v6json []ipdetect.Endpoint
-	for _, e := range cfg.IPDetect.V6JSON {
-		v6json = append(v6json, ipdetect.Endpoint{URL: e.URL, Path: e.Path})
-	}
-	detector := ipdetect.NewWithJSON(cfg.IPDetect.V4, cfg.IPDetect.V6, v4json, v6json, cfg.IPDetect.Timeout)
+	detector := ipdetect.NewFromPool(ipdetect.PoolFromSources(sources), cfg.IPDetect.Timeout)
 	sender := notifier.New(st.Encryptor(), notifier.Config{})
 	executor := ddns.NewExecutor(st, detector, sender, cfg.DNSPod, cfg.Scheduler, cfg.Cache)
 	scheduler := ddns.NewScheduler(st, executor, false)
@@ -171,7 +169,7 @@ func newTestTask(t *testing.T, srv *Server) model.DDNSTask {
 	task := model.DDNSTask{
 		AccountID:  account.ID,
 		Domain:     "example.com",
-		SubDomain:  "a",
+		Hosts:      model.HostList{"a"},
 		RecordType: "A",
 	}
 	if err := srv.store.DB().Create(&task).Error; err != nil {

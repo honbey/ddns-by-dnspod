@@ -14,20 +14,28 @@ import (
 	"ddns-by-dnspod/internal/api/middleware"
 	"ddns-by-dnspod/internal/dnspod"
 	"ddns-by-dnspod/internal/model"
+	"ddns-by-dnspod/internal/notify"
 )
 
 // taskInput is the payload for creating or updating a task.
 // Enabled and NotifyOnChange are pointers to tell "not sent" apart from an explicit false.
 type taskInput struct {
-	AccountID      uint   `json:"account_id"`
-	Domain         string `json:"domain"`
-	SubDomain      string `json:"sub_domain"`
-	RecordType     string `json:"record_type"`
-	RecordLine     string `json:"record_line"`
-	TTL            int    `json:"ttl"`
-	Enabled        *bool  `json:"enabled"`
-	CronExpr       string `json:"cron_expr"`
-	NotifyOnChange *bool  `json:"notify_on_change"`
+	AccountID      uint                  `json:"account_id"`
+	Domain         string                `json:"domain"`
+	Hosts          []string              `json:"hosts"`
+	RecordType     string                `json:"record_type"`
+	RecordLine     string                `json:"record_line"`
+	TTL            int                   `json:"ttl"`
+	Enabled        *bool                 `json:"enabled"`
+	CronExpr       string                `json:"cron_expr"`
+	NotifyOnChange *bool                 `json:"notify_on_change"`
+	Notifications  []notify.BindingInput `json:"notifications"`
+}
+
+// taskView is the row plus the notification bindings the SPA edits.
+type taskView struct {
+	model.DDNSTask
+	Notifications []bindingView `json:"notifications"`
 }
 
 // importInput is the payload for importing tasks from a record group
@@ -41,79 +49,56 @@ type importInput struct {
 
 // importResult reports what one import did
 type importResult struct {
-	Created int    `json:"created"`
-	Skipped int    `json:"skipped"`
-	TaskIDs []uint `json:"task_ids"`
+	CreatedHosts int    `json:"created_hosts"`
+	SkippedHosts int    `json:"skipped_hosts"`
+	TaskIDs      []uint `json:"task_ids"`
 }
 
-// batchTaskInput is the payload for creating one task per sub domain.
-type batchTaskInput struct {
-	AccountID      uint     `json:"account_id"`
-	Domain         string   `json:"domain"`
-	SubDomains     []string `json:"sub_domains"`
-	RecordType     string   `json:"record_type"`
-	RecordLine     string   `json:"record_line"`
-	TTL            int      `json:"ttl"`
-	Enabled        *bool    `json:"enabled"`
-	CronExpr       string   `json:"cron_expr"`
-	NotifyOnChange *bool    `json:"notify_on_change"`
-}
-
-// taskBatchResult reports what one batch create did.
-type taskBatchResult struct {
-	Created int    `json:"created"`
-	Skipped int    `json:"skipped"`
-	TaskIDs []uint `json:"task_ids"`
-}
-
-// taskExists reports whether another row already describes the same host.
+// hostsConflict reports whether another task already owns one of these hosts.
 //
 // The schedule, TTL and enabled flag are deliberately absent: changing how
 // often, how long or whether a host is checked does not make it a second host.
 // The account and the line are present because one account owns its own copy
 // of a zone, and a line is a separate DNS record on that host.
-// Pass the transaction's handle so a batch sees the rows it just inserted, and
-// excludeID so an update does not collide with itself.
-func taskExists(db *gorm.DB, task *model.DDNSTask, excludeID uint) (bool, error) {
-	query := db.Model(&model.DDNSTask{}).Where(
-		"account_id = ? AND domain = ? AND sub_domain = ? AND record_type = ? AND record_line = ?",
-		task.AccountID, task.Domain, task.SubDomain, task.RecordType, task.RecordLine,
+// Pass the transaction's handle so a concurrent write is seen, and excludeID so
+// an update does not collide with itself.
+func hostsConflict(db *gorm.DB, task *model.DDNSTask, excludeID uint) (bool, error) {
+	var rows []model.DDNSTask
+	query := db.Select("id", "hosts").Where(
+		"account_id = ? AND domain = ? AND record_type = ? AND record_line = ?",
+		task.AccountID, task.Domain, task.RecordType, task.RecordLine,
 	)
 	if excludeID != 0 {
 		query = query.Where("id <> ?", excludeID)
 	}
-	var count int64
-	if err := query.Count(&count).Error; err != nil {
+	if err := query.Find(&rows).Error; err != nil {
 		return false, err
 	}
-	return count > 0, nil
+
+	mine := make(map[string]bool, len(task.Hosts))
+	for _, host := range task.Hosts {
+		mine[host] = true
+	}
+	for _, row := range rows {
+		for _, host := range row.Hosts {
+			if mine[host] {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
-// hostKey is what makes two tasks the same task. The pipe cannot appear in a
-// sub domain (ValidateSubDomain forbids it) or in a DNSPod line name.
-func hostKey(subDomain, line string) string {
-	return subDomain + "|" + line
-}
-
-// existingHosts reads, in one query, every host/line pair that already has a
-// task for this account, domain and address family.
-//
-// A whole batch or import asks once instead of issuing a COUNT per row. Callers
-// add a pair as soon as they insert it, so a host repeated inside the same
-// batch is also skipped without a second read.
-func existingHosts(db *gorm.DB, accountID uint, domain, recordType string) (map[string]struct{}, error) {
+// tasksForDomain reads the tasks that may compete for a host, once, for an
+// import that would otherwise ask per record.
+func tasksForDomain(db *gorm.DB, accountID uint, domain, recordType string) ([]model.DDNSTask, error) {
 	var rows []model.DDNSTask
-	if err := db.Model(&model.DDNSTask{}).
-		Select("sub_domain", "record_line").
+	if err := db.Select("id", "hosts", "record_line").
 		Where("account_id = ? AND domain = ? AND record_type = ?", accountID, domain, recordType).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	hosts := make(map[string]struct{}, len(rows))
-	for _, row := range rows {
-		hosts[hostKey(row.SubDomain, row.RecordLine)] = struct{}{}
-	}
-	return hosts, nil
+	return rows, nil
 }
 
 // errDuplicateTask lets a transaction abort on a collision without turning it
@@ -123,6 +108,10 @@ func existingHosts(db *gorm.DB, accountID uint, domain, recordType string) (map[
 // would close that window, but it needs a cleanup migration for existing
 // duplicate rows first.
 var errDuplicateTask = errors.New("duplicate task")
+
+// errTaskMissing lets the delete transaction tell a missing row from a failed
+// write, so the handler can answer 404 without treating it as a server error.
+var errTaskMissing = errors.New("task missing")
 
 // duplicateTask refuses a second row for the same host. The code, not the
 // wording, is what lets the UI show the sentence in the reader's language.
@@ -214,54 +203,89 @@ func (s *Server) importTasksFromGroup(c *gin.Context) {
 		enabled = *input.Enabled
 	}
 
-	// One transaction for the group: a failure halfway through must not leave a
-	// half-imported group behind, where repeating the import skips whatever made
-	// it in and offers no way to finish.
+	// One task per record line, carrying every host on that line. A line that
+	// already has a task is skipped whole: splitting a line across two tasks
+	// would make the same host editable from two places.
+	lines := make([]string, 0)
+	byLine := make(map[string][]dnspod.Record)
+	for _, r := range page.Records {
+		if r.RecordType != recordType {
+			continue
+		}
+		line := defaultLine(r.Line)
+		if _, seen := byLine[line]; !seen {
+			lines = append(lines, line)
+		}
+		byLine[line] = append(byLine[line], r)
+	}
+
 	result := importResult{TaskIDs: []uint{}}
 	if err := s.store.DB().Transaction(func(tx *gorm.DB) error {
-		hosts, err := existingHosts(tx, account.ID, domain, recordType)
+		existing, err := tasksForDomain(tx, account.ID, domain, recordType)
 		if err != nil {
 			return err
 		}
-		for _, r := range page.Records {
-			if r.RecordType != recordType {
+		taken := make(map[string]bool, len(existing))
+		for _, task := range existing {
+			taken[task.RecordLine] = true
+		}
+
+		for _, line := range lines {
+			records := byLine[line]
+			if taken[line] {
+				result.SkippedHosts += len(records)
 				continue
 			}
-			subDomain := normalizeSubDomain(r.SubDomain)
-			// Values read back from DNSPod are held to the same rule as typed
-			// ones: they reach the change history and the log, which is exactly
-			// what the restriction exists to protect.
-			if err := model.ValidateSubDomain(subDomain); err != nil {
-				result.Skipped++
+
+			hosts := make(model.HostList, 0, len(records))
+			seen := make(map[string]bool, len(records))
+			for _, r := range records {
+				host := normalizeSubDomain(strings.TrimSpace(r.SubDomain))
+				// Values read back from DNSPod are held to the same rule as typed
+				// ones: they reach the change history and the log, which is exactly
+				// what the restriction exists to protect.
+				if err := model.ValidateSubDomain(host); err != nil || seen[host] {
+					result.SkippedHosts++
+					continue
+				}
+				seen[host] = true
+				hosts = append(hosts, host)
+			}
+			if len(hosts) == 0 {
 				continue
 			}
-			line := defaultLine(r.Line)
-			key := hostKey(subDomain, line)
-			if _, duplicate := hosts[key]; duplicate {
-				result.Skipped++
-				continue
+
+			ttl := int(records[0].TTL)
+			if ttl <= 0 {
+				ttl = 600
+			}
+			// Only claim an address when every record on the line agrees: the
+			// column describes the task, and a split value would be a guess.
+			currentIP := records[0].Value
+			for _, r := range records[1:] {
+				if r.Value != currentIP {
+					currentIP = ""
+					break
+				}
 			}
 
 			task := model.DDNSTask{
 				AccountID:      account.ID,
 				Domain:         domain,
-				SubDomain:      subDomain,
-				RecordType:     r.RecordType,
+				Hosts:          hosts,
+				RecordType:     recordType,
 				RecordLine:     line,
-				TTL:            int(r.TTL),
+				TTL:            ttl,
 				Enabled:        enabled,
 				CronExpr:       cronExpr,
-				CurrentIP:      r.Value,
+				CurrentIP:      currentIP,
 				NotifyOnChange: true,
-			}
-			if task.TTL <= 0 {
-				task.TTL = 600
 			}
 			if err := tx.Create(&task).Error; err != nil {
 				return err
 			}
-			hosts[key] = struct{}{}
-			result.Created++
+			taken[line] = true
+			result.CreatedHosts += len(hosts)
 			result.TaskIDs = append(result.TaskIDs, task.ID)
 		}
 		return nil
@@ -275,7 +299,7 @@ func (s *Server) importTasksFromGroup(c *gin.Context) {
 	}
 
 	slog.Info("tasks imported from a group", "domain", domain,
-		"created", result.Created, "skipped", result.Skipped,
+		"created_hosts", result.CreatedHosts, "skipped_hosts", result.SkippedHosts,
 		"caller", middleware.CurrentUser(c), "rid", middleware.RequestIDFrom(c))
 	ok(c, result)
 }
@@ -309,7 +333,42 @@ func (s *Server) listTasks(c *gin.Context) {
 		serverError(c, err)
 		return
 	}
-	paged(c, tasks, total, params)
+	views, err := s.taskViews(tasks)
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	paged(c, views, total, params)
+}
+
+// taskViews resolves the notifications of a page in one query, so the list
+// stays one query per table rather than one per row.
+func (s *Server) taskViews(tasks []model.DDNSTask) ([]taskView, error) {
+	lists := make(map[uint]model.NotificationList, len(tasks))
+	for _, task := range tasks {
+		lists[task.ID] = task.Notifications
+	}
+	bindings, err := loadBindingViews(s.store.DB(), lists)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]taskView, 0, len(tasks))
+	for _, task := range tasks {
+		rows := bindings[task.ID]
+		if rows == nil {
+			rows = []bindingView{}
+		}
+		views = append(views, taskView{DDNSTask: task, Notifications: rows})
+	}
+	return views, nil
+}
+
+func (s *Server) taskView(task *model.DDNSTask) (taskView, error) {
+	views, err := s.taskViews([]model.DDNSTask{*task})
+	if err != nil {
+		return taskView{}, err
+	}
+	return views[0], nil
 }
 
 // getTask returns a single task
@@ -323,7 +382,12 @@ func (s *Server) getTask(c *gin.Context) {
 		notFound(c, "task not found")
 		return
 	}
-	ok(c, task)
+	view, err := s.taskView(&task)
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	ok(c, view)
 }
 
 // createTask creates a task
@@ -343,7 +407,8 @@ func (s *Server) createTask(c *gin.Context) {
 	// Normalised first: an empty host means the apex, which is exactly what the
 	// form offers, and "@" passes the validator - whose real job is keeping a
 	// name that could forge a log line out of the log and the history.
-	if err := model.ValidateSubDomain(normalizeSubDomain(input.SubDomain)); err != nil {
+	hosts, err := normalizeHosts(input.Hosts)
+	if err != nil {
 		badRequest(c, err.Error())
 		return
 	}
@@ -375,7 +440,7 @@ func (s *Server) createTask(c *gin.Context) {
 	task := model.DDNSTask{
 		AccountID:      account.ID,
 		Domain:         input.Domain,
-		SubDomain:      normalizeSubDomain(input.SubDomain),
+		Hosts:          hosts,
 		RecordType:     recordType,
 		RecordLine:     defaultLine(input.RecordLine),
 		TTL:            input.TTL,
@@ -394,9 +459,15 @@ func (s *Server) createTask(c *gin.Context) {
 		badRequest(c, "invalid cron expression")
 		return
 	}
+	bindings, err := notify.Resolve(s.store.DB(), model.NotifyOwnerTask, input.Notifications)
+	if err != nil {
+		badRequest(c, err.Error())
+		return
+	}
+	task.Notifications = bindings
 
 	err = s.store.DB().Transaction(func(tx *gorm.DB) error {
-		duplicate, err := taskExists(tx, &task, 0)
+		duplicate, err := hostsConflict(tx, &task, 0)
 		if err != nil {
 			return err
 		}
@@ -418,124 +489,14 @@ func (s *Server) createTask(c *gin.Context) {
 		slog.Error("could not reload the scheduler after creating the task", "rid", middleware.RequestIDFrom(c), "error", err)
 	}
 
-	slog.Info("task created", "task", task.ID, "name", task.SubDomain+"."+task.Domain,
+	slog.Info("task created", "task", task.ID, "name", strings.Join(task.Hosts, ",")+"."+task.Domain,
 		"caller", middleware.CurrentUser(c), "rid", middleware.RequestIDFrom(c))
-	created(c, task)
-}
-
-// batchCreateTasks creates one task per sub domain in a single transaction.
-//
-// A host that already has a task is skipped rather than refused: one duplicate
-// in a list of ten should not throw away the other nine. The caller has already
-// split and trimmed the hosts; this side still validates every one of them,
-// because they reach the change history and the log.
-func (s *Server) batchCreateTasks(c *gin.Context) {
-	var input batchTaskInput
-	if !bindJSON(c, &input) {
-		return
-	}
-	if input.Domain == "" {
-		badRequest(c, "domain is required")
-		return
-	}
-	if err := model.ValidateDomain(input.Domain); err != nil {
-		badRequest(c, err.Error())
-		return
-	}
-	if len(input.SubDomains) == 0 {
-		badRequest(c, "sub_domains is required")
-		return
-	}
-	if !batchSizeOK(c, len(input.SubDomains), "") {
-		return
-	}
-
-	subDomains := make([]string, 0, len(input.SubDomains))
-	for _, raw := range input.SubDomains {
-		sub := normalizeSubDomain(strings.TrimSpace(raw))
-		if err := model.ValidateSubDomain(sub); err != nil {
-			badRequest(c, err.Error())
-			return
-		}
-		subDomains = append(subDomains, sub)
-	}
-
-	recordType, err := normalizeRecordType(input.RecordType)
+	view, err := s.taskView(&task)
 	if err != nil {
-		badRequest(c, err.Error())
-		return
-	}
-	account, err := s.resolveAccount(input.AccountID)
-	if err != nil {
-		badRequest(c, err.Error())
-		return
-	}
-
-	enabled := true
-	if input.Enabled != nil {
-		enabled = *input.Enabled
-	}
-	notifyOnChange := true
-	if input.NotifyOnChange != nil {
-		notifyOnChange = *input.NotifyOnChange
-	}
-	cronExpr := defaultCronExpr(input.CronExpr)
-	if _, err := cron.ParseStandard(cronExpr); err != nil {
-		badRequest(c, "invalid cron expression")
-		return
-	}
-	ttl := input.TTL
-	if ttl <= 0 {
-		ttl = 600
-	}
-	line := defaultLine(input.RecordLine)
-
-	result := taskBatchResult{TaskIDs: []uint{}}
-	if err := s.store.DB().Transaction(func(tx *gorm.DB) error {
-		hosts, err := existingHosts(tx, account.ID, input.Domain, recordType)
-		if err != nil {
-			return err
-		}
-		for _, sub := range subDomains {
-			key := hostKey(sub, line)
-			if _, duplicate := hosts[key]; duplicate {
-				result.Skipped++
-				continue
-			}
-			task := model.DDNSTask{
-				AccountID:      account.ID,
-				Domain:         input.Domain,
-				SubDomain:      sub,
-				RecordType:     recordType,
-				RecordLine:     line,
-				TTL:            ttl,
-				Enabled:        enabled,
-				CronExpr:       cronExpr,
-				NotifyOnChange: notifyOnChange,
-			}
-			if err := tx.Create(&task).Error; err != nil {
-				return err
-			}
-			hosts[key] = struct{}{}
-			result.Created++
-			result.TaskIDs = append(result.TaskIDs, task.ID)
-		}
-		return nil
-	}); err != nil {
 		serverError(c, err)
 		return
 	}
-
-	// One reload for the whole batch: each row would otherwise rebuild the
-	// cron schedule N times for the same final state.
-	if err := s.scheduler.Reload(); err != nil {
-		slog.Error("could not reload the scheduler after the batch", "rid", middleware.RequestIDFrom(c), "error", err)
-	}
-
-	slog.Info("tasks created in a batch", "domain", input.Domain,
-		"created", result.Created, "skipped", result.Skipped,
-		"caller", middleware.CurrentUser(c), "rid", middleware.RequestIDFrom(c))
-	ok(c, result)
+	created(c, view)
 }
 
 // updateTask updates a task
@@ -573,12 +534,13 @@ func (s *Server) updateTask(c *gin.Context) {
 		}
 		task.Domain = input.Domain
 	}
-	if input.SubDomain != "" {
-		if err := model.ValidateSubDomain(input.SubDomain); err != nil {
+	if input.Hosts != nil {
+		hosts, err := normalizeHosts(input.Hosts)
+		if err != nil {
 			badRequest(c, err.Error())
 			return
 		}
-		task.SubDomain = normalizeSubDomain(input.SubDomain)
+		task.Hosts = hosts
 	}
 	if input.RecordType != "" {
 		recordType, err := normalizeRecordType(input.RecordType)
@@ -609,27 +571,41 @@ func (s *Server) updateTask(c *gin.Context) {
 		return
 	}
 
+	var bindings model.NotificationList
+	if input.Notifications != nil {
+		var err error
+		bindings, err = notify.Resolve(s.store.DB(), model.NotifyOwnerTask, input.Notifications)
+		if err != nil {
+			badRequest(c, err.Error())
+			return
+		}
+	}
+
 	// Only user-editable columns are written. The scheduler and executor concurrently update
 	// runtime fields such as last_run_at / fail_count / current_ip, which a full Save would overwrite.
 	err := s.store.DB().Transaction(func(tx *gorm.DB) error {
-		duplicate, err := taskExists(tx, &task, task.ID)
+		duplicate, err := hostsConflict(tx, &task, task.ID)
 		if err != nil {
 			return err
 		}
 		if duplicate {
 			return errDuplicateTask
 		}
-		return tx.Model(&model.DDNSTask{}).Where("id = ?", task.ID).Updates(map[string]interface{}{
+		updates := map[string]interface{}{
 			"account_id":       task.AccountID,
 			"domain":           task.Domain,
-			"sub_domain":       task.SubDomain,
+			"hosts":            task.Hosts,
 			"record_type":      task.RecordType,
 			"record_line":      task.RecordLine,
 			"ttl":              task.TTL,
 			"enabled":          task.Enabled,
 			"cron_expr":        task.CronExpr,
 			"notify_on_change": task.NotifyOnChange,
-		}).Error
+		}
+		if input.Notifications != nil {
+			updates["notifications"] = bindings
+		}
+		return tx.Model(&model.DDNSTask{}).Where("id = ?", task.ID).Updates(updates).Error
 	})
 	if errors.Is(err, errDuplicateTask) {
 		duplicateTask(c)
@@ -651,7 +627,12 @@ func (s *Server) updateTask(c *gin.Context) {
 		serverError(c, err)
 		return
 	}
-	ok(c, updated)
+	view, err := s.taskView(&updated)
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	ok(c, view)
 }
 
 // deleteTask deletes a task
@@ -661,15 +642,22 @@ func (s *Server) deleteTask(c *gin.Context) {
 		return
 	}
 
-	tx := s.store.DB().Delete(&model.DDNSTask{}, id)
-	if tx.Error != nil {
-		serverError(c, tx.Error)
+	err := s.store.DB().Transaction(func(tx *gorm.DB) error {
+		result := tx.Delete(&model.DDNSTask{}, id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return errTaskMissing
+		}
+		return nil
+	})
+	if errors.Is(err, errTaskMissing) {
+		notFound(c, "task not found")
 		return
 	}
-	// GORM reports no error when the row is already gone, so the affected row
-	// count is what tells us whether the task ever existed
-	if tx.RowsAffected == 0 {
-		notFound(c, "task not found")
+	if err != nil {
+		serverError(c, err)
 		return
 	}
 
@@ -721,6 +709,36 @@ func normalizeSubDomain(sub string) string {
 		return "@"
 	}
 	return sub
+}
+
+// normalizeHosts trims, validates and deduplicates the hosts of one task. An
+// empty list means the caller sent nothing; "@" is the apex and is spelled out
+// because a blank host is not a valid DNS label on its own.
+func normalizeHosts(raw []string) (model.HostList, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("hosts is required")
+	}
+	if len(raw) > maxBatchItems {
+		return nil, fmt.Errorf("at most %d hosts per task", maxBatchItems)
+	}
+
+	hosts := make(model.HostList, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, value := range raw {
+		host := normalizeSubDomain(strings.TrimSpace(value))
+		if err := model.ValidateSubDomain(host); err != nil {
+			return nil, err
+		}
+		if seen[host] {
+			continue
+		}
+		seen[host] = true
+		hosts = append(hosts, host)
+	}
+	if len(hosts) == 0 {
+		return nil, errors.New("hosts is required")
+	}
+	return hosts, nil
 }
 
 // normalizeRecordType accepts only the record types a DDNS task can keep up to

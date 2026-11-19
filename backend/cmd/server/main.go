@@ -29,17 +29,21 @@ import (
 	"ddns-by-dnspod/internal/ddns"
 	"ddns-by-dnspod/internal/frontend"
 	"ddns-by-dnspod/internal/ipdetect"
+	"ddns-by-dnspod/internal/model"
 	"ddns-by-dnspod/internal/notifier"
 	"ddns-by-dnspod/internal/store"
 )
 
-// toIPEndpoints converts config endpoints into the detector's type.
-func toIPEndpoints(in []config.IPEndpoint) []ipdetect.Endpoint {
-	out := make([]ipdetect.Endpoint, 0, len(in))
-	for _, e := range in {
-		out = append(out, ipdetect.Endpoint{URL: e.URL, Path: e.Path})
+// loadIPPool builds the address pool from the ip_pool table, the only place
+// sources live now. A broken read leaves the detector empty rather than
+// stopping the server, so the page that repairs it stays reachable.
+func loadIPPool(st *store.Store) ipdetect.Pool {
+	var rows []model.IPSource
+	if err := st.DB().Order("id").Find(&rows).Error; err != nil {
+		slog.Error("could not read the IP sources, detection starts empty", "error", err)
+		return ipdetect.Pool{}
 	}
-	return out
+	return ipdetect.PoolFromSources(rows)
 }
 
 // logLevel falls back to info on an unknown name instead of refusing to start.
@@ -161,10 +165,6 @@ func main() {
 	if !knownLevel {
 		slog.Warn("unknown server.log_level, falling back to info", "value", cfg.Server.LogLevel)
 	}
-	// Surface likely misconfigurations before they turn into silent 403s
-	for _, w := range cfg.Validate() {
-		slog.Warn("configuration warning", "detail", w)
-	}
 
 	// Backup mode: snapshot and leave. sqlite runs WAL, so copying the file of a
 	// live database loses whatever has not been checkpointed - VACUUM INTO is
@@ -208,7 +208,26 @@ func main() {
 	// Import credentials from env vars on first run
 	bootstrap(st)
 
-	detector := ipdetect.NewWithJSON(cfg.IPDetect.V4, cfg.IPDetect.V6, toIPEndpoints(cfg.IPDetect.V4JSON), toIPEndpoints(cfg.IPDetect.V6JSON), cfg.IPDetect.Timeout)
+	// The pool lives in the database; the warning pass below still runs on the
+	// rest of the configuration.
+	pool := loadIPPool(st)
+	// The sources live in the database now, so an empty pool is a deployment
+	// with nothing to detect with. Saying so at startup beats every task
+	// failing later with no hint of why.
+	if len(pool.V4) == 0 {
+		slog.Warn("no enabled IPv4 detection source: every A record task will fail to detect the public address",
+			"where", "Settings -> IP pool")
+	}
+	if len(pool.V6) == 0 {
+		slog.Warn("no enabled IPv6 detection source: every AAAA record task will fail to detect the public address",
+			"where", "Settings -> IP pool")
+	}
+	// Surface likely misconfigurations before they turn into silent 403s
+	for _, w := range cfg.Validate() {
+		slog.Warn("configuration warning", "detail", w)
+	}
+
+	detector := ipdetect.NewFromPool(pool, cfg.IPDetect.Timeout)
 	sender := notifier.New(st.Encryptor(), notifier.Config{AllowPrivate: cfg.Notifier.AllowPrivate})
 	// The browser signs in on its own and sends a bearer token with every call.
 	verifier := auth.New(cfg.OIDC)

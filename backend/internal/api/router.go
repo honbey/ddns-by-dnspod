@@ -64,6 +64,13 @@ func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
 		// System
 		api.GET("/ip", s.currentIP)
 
+		// IP address pool: the sources detection walks, editable without a
+		// restart.
+		api.GET("/settings/ip-pool", s.listIPSources)
+		api.POST("/settings/ip-pool", s.createIPSource)
+		api.PUT("/settings/ip-pool/:id", s.updateIPSource)
+		api.DELETE("/settings/ip-pool/:id", s.deleteIPSource)
+
 		// Tencent Cloud accounts
 		api.GET("/accounts", s.listAccounts)
 		api.POST("/accounts", s.createAccount)
@@ -87,7 +94,6 @@ func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
 		// DDNS tasks
 		api.GET("/ddns/tasks", s.listTasks)
 		api.POST("/ddns/tasks", s.createTask)
-		api.POST("/ddns/tasks/batch", s.batchCreateTasks)
 		api.GET("/ddns/tasks/:id", s.getTask)
 		api.PUT("/ddns/tasks/:id", s.updateTask)
 		api.DELETE("/ddns/tasks/:id", s.deleteTask)
@@ -102,12 +108,17 @@ func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
 		api.POST("/history/ip-changes/import", s.importIPHistory)
 		api.GET("/stats/ip-changes", s.ipChangeStats)
 
-		// Notification channels
+		// Notification channels and the message bodies they can send
 		api.GET("/notify/channels", s.listChannels)
 		api.POST("/notify/channels", s.createChannel)
 		api.PUT("/notify/channels/:id", s.updateChannel)
 		api.DELETE("/notify/channels/:id", s.deleteChannel)
 		api.POST("/notify/channels/:id/test", s.testChannel)
+
+		api.GET("/notify/templates", s.listTemplates)
+		api.POST("/notify/templates", s.createTemplate)
+		api.PUT("/notify/templates/:id", s.updateTemplate)
+		api.DELETE("/notify/templates/:id", s.deleteTemplate)
 
 		// Certificates: an ACME order per certificate, with the files landing in
 		// a directory other TLS applications read.

@@ -3,8 +3,10 @@ package acme
 import (
 	"context"
 	"crypto"
+	"encoding/json"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -204,12 +206,20 @@ func TestCreateAccountKeyReusesTheStoredKeyOnConflict(t *testing.T) {
 		t.Fatal("the second run did not pick up the stored account key")
 	}
 
-	var rows int64
-	if err := st.DB().Model(&model.ACMEAccount{}).Count(&rows).Error; err != nil {
-		t.Fatalf("count the accounts: %v", err)
+	// The account lives in the settings key-value row, one entry per directory.
+	var accounts accountMap
+	raw, found, err := st.Setting(context.Background(), store.AcmeAccountSettingKey)
+	if err != nil {
+		t.Fatalf("read the account setting: %v", err)
 	}
-	if rows != 1 {
-		t.Fatalf("%d account rows, want 1", rows)
+	if !found {
+		t.Fatal("the account setting was not stored")
+	}
+	if err := json.Unmarshal([]byte(raw), &accounts); err != nil {
+		t.Fatalf("decode the accounts: %v", err)
+	}
+	if len(accounts) != 1 {
+		t.Fatalf("%d account entries, want 1", len(accounts))
 	}
 }
 
@@ -418,5 +428,51 @@ func TestCronFires(t *testing.T) {
 		if got := cronFires(c.expr, c.now); got != c.want {
 			t.Errorf("cronFires(%q, %s) = %v, want %v", c.expr, c.now.Format("15:04"), got, c.want)
 		}
+	}
+}
+
+// Two issuances at once must not each store an account key of their own: the
+// account map is one row, so the second write would drop the account the first
+// registered at the CA.
+func TestCreateAccountKeyIsSerialised(t *testing.T) {
+	manager, st := newTestManager(t, config.ACMEConfig{
+		Enabled:   true,
+		Directory: "https://ca.example/dir",
+	})
+
+	const runs = 2
+	keys := make([]crypto.Signer, runs)
+	errs := make([]error, runs)
+	var wg sync.WaitGroup
+	for i := 0; i < runs; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			keys[i], errs[i] = manager.createAccountKey()
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+	for i := 1; i < runs; i++ {
+		if !keys[i].Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(keys[0].Public()) {
+			t.Fatal("the runs got different account keys")
+		}
+	}
+
+	raw, found, err := st.Setting(context.Background(), store.AcmeAccountSettingKey)
+	if err != nil || !found {
+		t.Fatalf("the account setting: found=%v err=%v", found, err)
+	}
+	var accounts accountMap
+	if err := json.Unmarshal([]byte(raw), &accounts); err != nil {
+		t.Fatalf("decode the accounts: %v", err)
+	}
+	if len(accounts) != 1 {
+		t.Fatalf("%d account entries, want 1", len(accounts))
 	}
 }

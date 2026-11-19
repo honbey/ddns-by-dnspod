@@ -18,6 +18,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -34,6 +35,7 @@ import (
 	"ddns-by-dnspod/internal/dnspod"
 	"ddns-by-dnspod/internal/model"
 	"ddns-by-dnspod/internal/notifier"
+	"ddns-by-dnspod/internal/notify"
 	"ddns-by-dnspod/internal/store"
 )
 
@@ -58,6 +60,11 @@ type Manager struct {
 	// one run per task: the schedule and the button can both ask at once.
 	mu      sync.Mutex
 	running map[uint]struct{}
+
+	// accountMu guards the account key, which is read and written back as one
+	// row: two issuances at once would otherwise each write a key of their own
+	// and the second would lose the account the first registered.
+	accountMu sync.Mutex
 
 	// slots bounds how many issuances are in flight at once, and inflight counts
 	// the ones that are still going, so shutdown can give them a moment.
@@ -324,6 +331,18 @@ func (m *Manager) run(cert *model.Certificate) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(m.cfg.Timeout)*time.Second)
 	defer cancel()
 
+	status, message, announce := m.issuance(ctx, cert, names)
+	// Sent only now: issuance holds a concurrency slot, and a slow channel
+	// must not keep the next certificate waiting for its turn.
+	if announce {
+		m.notify(cert, names, status, message)
+	}
+}
+
+// issuance performs one issuance under a concurrency slot and records what came
+// of it. It reports what is worth announcing but never sends: the caller does
+// that once the slot is back.
+func (m *Manager) issuance(ctx context.Context, cert *model.Certificate, names []string) (string, string, bool) {
 	// Waiting for a slot counts against the run's own deadline: a run that
 	// cannot start inside its time budget is reported like any other failure,
 	// which is what the deadline would have done to it anyway.
@@ -332,42 +351,37 @@ func (m *Manager) run(cert *model.Certificate) {
 		defer func() { <-m.slots }()
 	case <-ctx.Done():
 		m.recordFailure(cert, names, "the issuance ran out of time before it could start")
-		return
+		return "", "", false
 	}
 
 	cli, err := m.clientFor(cert.AccountID)
 	if err != nil {
 		slog.Error("the DNSPod credentials of this account could not be read", "certificate", cert.ID, "name", cert.Name, "error", err)
-		m.recordFailure(cert, names, "the DNSPod credentials of this account could not be read")
-		return
+		return m.failRun(cert, "the DNSPod credentials of this account could not be read")
 	}
 	accountKey, err := m.accountKey()
 	if err != nil {
 		slog.Error("the ACME account key could not be prepared", "certificate", cert.ID, "name", cert.Name, "error", err)
-		m.recordFailure(cert, names, "the ACME account key could not be prepared")
-		return
+		return m.failRun(cert, "the ACME account key could not be prepared")
 	}
 	presenter, err := newDNSPresenter(ctx, cli)
 	if err != nil {
 		slog.Error("the domains of this account could not be listed", "certificate", cert.ID, "name", cert.Name, "error", err)
-		m.recordFailure(cert, names, "the domains of this account could not be listed")
-		return
+		return m.failRun(cert, "the domains of this account could not be listed")
 	}
 
 	job := newRun(m.cfg, cert.KeyType, names, accountKey, presenter)
 	bundle, err := job.issue(ctx)
 	if err != nil {
 		slog.Error("certificate issuance failed", "certificate", cert.ID, "name", cert.Name, "error", err)
-		m.recordFailure(cert, names, failureReason(err))
-		return
+		return m.failRun(cert, failureReason(err))
 	}
 	m.rememberAccountURL(job.accountURL)
 
 	dir := m.OutputPath(cert)
 	if err := WriteFiles(dir, bundle, m.cfg.KeyFileMode); err != nil {
 		slog.Error("the certificate files could not be written", "certificate", cert.ID, "name", cert.Name, "error", err)
-		m.recordFailure(cert, names, errWrite.Error())
-		return
+		return m.failRun(cert, errWrite.Error())
 	}
 
 	now := time.Now()
@@ -392,9 +406,7 @@ func (m *Manager) run(cert *model.Certificate) {
 		"directory", dir,
 	)
 
-	if cert.NotifyOnIssue {
-		m.notify(cert, names, model.CertStatusOK, fmt.Sprintf("%s, files in %s", message, dir))
-	}
+	return model.CertStatusOK, fmt.Sprintf("%s, files in %s", message, dir), cert.NotifyOnIssue
 }
 
 // setStatus writes what the run is doing, so the UI can show it while it
@@ -412,6 +424,20 @@ func (m *Manager) setStatus(id uint, status, message string) {
 // the one outcome this feature exists to prevent, and it is invisible until the
 // day a browser refuses the connection.
 func (m *Manager) recordFailure(cert *model.Certificate, names []string, reason string) {
+	m.writeFailure(cert, reason)
+	m.notify(cert, names, model.CertStatusFAIL, reason)
+}
+
+// failRun writes a failed run and answers what is worth announcing. The
+// announcement itself is left to the caller: the issuance paths send it after
+// the concurrency slot is back.
+func (m *Manager) failRun(cert *model.Certificate, reason string) (string, string, bool) {
+	m.writeFailure(cert, reason)
+	return model.CertStatusFAIL, reason, true
+}
+
+// writeFailure records a failed run and its reason.
+func (m *Manager) writeFailure(cert *model.Certificate, reason string) {
 	failCount := cert.FailCount + 1
 	if err := m.store.DB().Model(&model.Certificate{}).Where("id = ?", cert.ID).Updates(map[string]any{
 		"last_status":  model.CertStatusFAIL,
@@ -421,20 +447,10 @@ func (m *Manager) recordFailure(cert *model.Certificate, names []string, reason 
 		slog.Error("could not record the failure", "certificate", cert.ID, "error", err)
 	}
 	slog.Error("certificate issuance failed", "certificate", cert.ID, "name", cert.Name, "reason", reason)
-	m.notify(cert, names, model.CertStatusFAIL, reason)
 }
 
-// notify pushes a message to every enabled channel.
+// notify pushes a message through the channels bound to this certificate.
 func (m *Manager) notify(cert *model.Certificate, names []string, status, message string) {
-	var channels []model.NotifyChannel
-	if err := m.store.DB().Where("enabled = ?", true).Find(&channels).Error; err != nil {
-		slog.Error("could not read the notification channels", "error", err)
-		return
-	}
-	if len(channels) == 0 {
-		return
-	}
-
 	title := "Certificate issued"
 	if status == model.CertStatusFAIL {
 		title = "Certificate renewal failed"
@@ -443,6 +459,7 @@ func (m *Manager) notify(cert *model.Certificate, names []string, status, messag
 		Title:   title,
 		Content: fmt.Sprintf("%s (%s) %s", cert.Name, strings.Join(names, ", "), message),
 		Status:  status,
+		Event:   model.NotifyEventCertificate,
 		Time:    time.Now().Format("2006-01-02 15:04:05"),
 	}
 	// A failure can be announced before the names could be read - a row whose
@@ -453,9 +470,19 @@ func (m *Manager) notify(cert *model.Certificate, names []string, status, messag
 		msg.Domain = names[0]
 	}
 
-	for _, channel := range channels {
-		if err := m.sender.Dispatch(channel.Type, channel.Config, msg); err != nil {
-			slog.Error("could not send the notification", "channel", channel.Name, "type", channel.Type, "error", err)
+	bindings, err := notify.Load(m.store.DB(), map[uint]model.NotificationList{cert.ID: cert.Notifications})
+	if err != nil {
+		slog.Error("could not resolve the notification channels", "certificate", cert.ID, "error", err)
+		return
+	}
+	for _, binding := range bindings[cert.ID] {
+		if err := binding.Send(m.sender, msg); err != nil {
+			slog.Error("could not send the notification",
+				"certificate", cert.ID,
+				"channel", binding.Channel.Name,
+				"type", binding.Channel.Type,
+				"error", err,
+			)
 		}
 	}
 }
@@ -519,14 +546,56 @@ func (m *Manager) accountKey() (crypto.Signer, error) {
 	}
 }
 
+// accountEntry is one directory's account as the settings row stores it. The
+// key is the account at the CA, so it is encrypted like every other credential
+// here.
+type accountEntry struct {
+	Key        string `json:"key"`
+	KeyHint    string `json:"key_hint"`
+	AccountURL string `json:"account_url"`
+}
+
+// accountMap is the stored form of the acme.account setting.
+type accountMap map[string]accountEntry
+
+// loadAccounts reads the stored ACME accounts keyed by directory.
+func (m *Manager) loadAccounts() (accountMap, error) {
+	raw, found, err := m.store.Setting(context.Background(), store.AcmeAccountSettingKey)
+	if err != nil {
+		return nil, err
+	}
+	accounts := accountMap{}
+	if !found {
+		return accounts, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &accounts); err != nil {
+		return nil, fmt.Errorf("decode the ACME accounts: %w", err)
+	}
+	return accounts, nil
+}
+
+// saveAccounts writes the whole account map back. Small and infrequent, so the
+// row is rewritten rather than patched.
+func (m *Manager) saveAccounts(accounts accountMap) error {
+	raw, err := json.Marshal(accounts)
+	if err != nil {
+		return fmt.Errorf("encode the ACME accounts: %w", err)
+	}
+	return m.store.SaveSetting(context.Background(), store.AcmeAccountSettingKey, string(raw))
+}
+
 // readAccountKey reads the stored key, reporting gorm.ErrRecordNotFound when
 // this directory has none yet.
 func (m *Manager) readAccountKey() (crypto.Signer, error) {
-	var row model.ACMEAccount
-	if err := m.store.DB().Where("directory = ?", m.cfg.Directory).First(&row).Error; err != nil {
+	accounts, err := m.loadAccounts()
+	if err != nil {
 		return nil, err
 	}
-	plain, err := m.store.Encryptor().Decrypt(row.Key)
+	entry, ok := accounts[m.cfg.Directory]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	plain, err := m.store.Encryptor().Decrypt(entry.Key)
 	if err != nil {
 		return nil, fmt.Errorf("read the ACME account key: %w", err)
 	}
@@ -551,25 +620,33 @@ func (m *Manager) createAccountKey() (crypto.Signer, error) {
 		return nil, fmt.Errorf("encrypt the ACME account key: %w", err)
 	}
 
-	row := model.ACMEAccount{
-		Directory: m.cfg.Directory,
-		Email:     m.cfg.Email,
-		Key:       encrypted,
-		KeyHint:   keyHint(key.Public()),
+	// The account map is one row, so reading it and writing it back is one
+	// step: without the lock two issuances would each store a key of their own
+	// and the second would drop the account the first registered.
+	m.accountMu.Lock()
+	defer m.accountMu.Unlock()
+
+	accounts, err := m.loadAccounts()
+	if err != nil {
+		return nil, err
 	}
-	if err := m.store.DB().Create(&row).Error; err != nil {
-		// Another issuance may have created one in the meantime - the first
-		// certificate after a cold start, or two tabs at once. The directory
-		// has a unique index and the account is the same either way, so the
-		// stored key is used rather than failing a run that has nothing wrong
-		// with it.
-		if stored, readErr := m.readAccountKey(); readErr == nil {
-			slog.Info("another run created the ACME account key first, using it", "directory", m.cfg.Directory)
-			return stored, nil
-		}
+	if _, exists := accounts[m.cfg.Directory]; exists {
+		// Another issuance created one in the meantime - the first certificate
+		// after a cold start, or two tabs at once. The account is the same
+		// either way, so the stored key is used rather than failing a run that
+		// has nothing wrong with it.
+		slog.Info("another run created the ACME account key first, using it", "directory", m.cfg.Directory)
+		return m.readAccountKey()
+	}
+	entry := accountEntry{
+		Key:     encrypted,
+		KeyHint: keyHint(key.Public()),
+	}
+	accounts[m.cfg.Directory] = entry
+	if err := m.saveAccounts(accounts); err != nil {
 		return nil, fmt.Errorf("store the ACME account key: %w", err)
 	}
-	slog.Info("created an ACME account key", "directory", m.cfg.Directory, "key_hint", row.KeyHint)
+	slog.Info("created an ACME account key", "directory", m.cfg.Directory, "key_hint", entry.KeyHint)
 	return key, nil
 }
 
@@ -579,10 +656,23 @@ func (m *Manager) rememberAccountURL(url string) {
 	if url == "" {
 		return
 	}
-	err := m.store.DB().Model(&model.ACMEAccount{}).Where("directory = ?", m.cfg.Directory).
-		Where("account_url <> ?", url).
-		Update("account_url", url).Error
+	// The same row the account key lives in: writing it back without the lock
+	// would drop a key another issuance stored in the meantime.
+	m.accountMu.Lock()
+	defer m.accountMu.Unlock()
+
+	accounts, err := m.loadAccounts()
 	if err != nil {
+		slog.Error("could not record the account URL", "error", err)
+		return
+	}
+	entry, ok := accounts[m.cfg.Directory]
+	if !ok || entry.AccountURL == url {
+		return
+	}
+	entry.AccountURL = url
+	accounts[m.cfg.Directory] = entry
+	if err := m.saveAccounts(accounts); err != nil {
 		slog.Error("could not record the account URL", "error", err)
 	}
 }

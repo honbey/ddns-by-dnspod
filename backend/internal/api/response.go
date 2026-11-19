@@ -102,6 +102,8 @@ func upstreamMessage(c *gin.Context, err error) string {
 const (
 	CodeNoAccount     = "no_account"
 	CodeDuplicateTask = "duplicate_task"
+	CodeChannelInUse  = "channel_in_use"
+	CodeTemplateInUse = "template_in_use"
 )
 
 type accountError struct {

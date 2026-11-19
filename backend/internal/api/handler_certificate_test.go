@@ -377,8 +377,14 @@ func TestIssueCertificateStartsARun(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("want 202, got %d (%s)", rec.Code, rec.Body.String())
 	}
-	if status := decodeCertificate(t, rec).LastStatus; status != model.CertStatusRUNNING {
-		t.Fatalf("status = %q, want %q", status, model.CertStatusRUNNING)
+	view := decodeCertificate(t, rec)
+	if view.LastStatus != model.CertStatusRUNNING {
+		t.Fatalf("status = %q, want %q", view.LastStatus, model.CertStatusRUNNING)
+	}
+	// Filled rather than null: the schema requires the list, and a client that
+	// maps over it should not have to check.
+	if view.Notifications == nil {
+		t.Fatal("the 202 answer left notifications null")
 	}
 }
 

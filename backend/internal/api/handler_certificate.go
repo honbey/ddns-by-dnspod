@@ -20,6 +20,7 @@ import (
 	"ddns-by-dnspod/internal/acme"
 	"ddns-by-dnspod/internal/api/middleware"
 	"ddns-by-dnspod/internal/model"
+	"ddns-by-dnspod/internal/notify"
 )
 
 // certificateNameLookup bounds the provider call the name check makes. Timing
@@ -41,14 +42,15 @@ const maxCertificateNames = 20
 // OutputDir and the booleans are pointers so "not sent" can be told apart from
 // an empty value, which is how a field is cleared or turned off.
 type certificateInput struct {
-	Name            string   `json:"name"`
-	AccountID       uint     `json:"account_id"`
-	Domains         []string `json:"domains"`
-	KeyType         string   `json:"key_type"`
-	OutputDir       *string  `json:"output_dir"`
-	RenewCron       *string  `json:"renew_cron"`
-	RenewBeforeDays *int     `json:"renew_before_days"`
-	NotifyOnIssue   *bool    `json:"notify_on_issue"`
+	Name            string                `json:"name"`
+	AccountID       uint                  `json:"account_id"`
+	Domains         []string              `json:"domains"`
+	KeyType         string                `json:"key_type"`
+	OutputDir       *string               `json:"output_dir"`
+	RenewCron       *string               `json:"renew_cron"`
+	RenewBeforeDays *int                  `json:"renew_before_days"`
+	NotifyOnIssue   *bool                 `json:"notify_on_issue"`
+	Notifications   []notify.BindingInput `json:"notifications"`
 	// AutoRenew is the switch renew_cron replaced. A caller still sending it has
 	// not been updated, and ignoring it would leave them with a schedule they
 	// never asked for; the field is read only to refuse it.
@@ -60,23 +62,24 @@ type certificateInput struct {
 // root, which only the server knows, and it is the one thing a person needs to
 // mount into whatever reads the certificate.
 type certificateView struct {
-	ID              uint       `json:"id"`
-	Name            string     `json:"name"`
-	AccountID       uint       `json:"account_id"`
-	Domains         []string   `json:"domains"`
-	KeyType         string     `json:"key_type"`
-	OutputDir       string     `json:"output_dir"`
-	OutputPath      string     `json:"output_path"`
-	RenewCron       string     `json:"renew_cron"`
-	RenewBeforeDays int        `json:"renew_before_days"`
-	NotifyOnIssue   bool       `json:"notify_on_issue"`
-	LastIssuedAt    *time.Time `json:"last_issued_at"`
-	NotAfter        *time.Time `json:"not_after"`
-	LastStatus      string     `json:"last_status"`
-	LastMessage     string     `json:"last_message"`
-	FailCount       int        `json:"fail_count"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID              uint          `json:"id"`
+	Name            string        `json:"name"`
+	AccountID       uint          `json:"account_id"`
+	Domains         []string      `json:"domains"`
+	KeyType         string        `json:"key_type"`
+	OutputDir       string        `json:"output_dir"`
+	OutputPath      string        `json:"output_path"`
+	RenewCron       string        `json:"renew_cron"`
+	RenewBeforeDays int           `json:"renew_before_days"`
+	NotifyOnIssue   bool          `json:"notify_on_issue"`
+	Notifications   []bindingView `json:"notifications"`
+	LastIssuedAt    *time.Time    `json:"last_issued_at"`
+	NotAfter        *time.Time    `json:"not_after"`
+	LastStatus      string        `json:"last_status"`
+	LastMessage     string        `json:"last_message"`
+	FailCount       int           `json:"fail_count"`
+	CreatedAt       time.Time     `json:"created_at"`
+	UpdatedAt       time.Time     `json:"updated_at"`
 }
 
 // certificateViewOf renders one row for the API, including the directory its
@@ -113,6 +116,30 @@ func (s *Server) certificateViewOf(cert *model.Certificate) certificateView {
 	}
 }
 
+// certificateViews resolves notifications for a page in one query and fills
+// each view. The single-row paths go through it too, so the response shape
+// cannot differ between a list and a create.
+func (s *Server) certificateViews(certs []model.Certificate) ([]certificateView, error) {
+	lists := make(map[uint]model.NotificationList, len(certs))
+	for i := range certs {
+		lists[certs[i].ID] = certs[i].Notifications
+	}
+	bindings, err := loadBindingViews(s.store.DB(), lists)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]certificateView, 0, len(certs))
+	for i := range certs {
+		view := s.certificateViewOf(&certs[i])
+		view.Notifications = bindings[certs[i].ID]
+		if view.Notifications == nil {
+			view.Notifications = []bindingView{}
+		}
+		views = append(views, view)
+	}
+	return views, nil
+}
+
 // listCertificates lists the certificates. The files are not touched: what is
 // on disk is only ever written by an issuance.
 func (s *Server) listCertificates(c *gin.Context) {
@@ -121,9 +148,10 @@ func (s *Server) listCertificates(c *gin.Context) {
 	if !fine {
 		return
 	}
-	views := make([]certificateView, 0, len(certs))
-	for i := range certs {
-		views = append(views, s.certificateViewOf(&certs[i]))
+	views, err := s.certificateViews(certs)
+	if err != nil {
+		serverError(c, err)
+		return
 	}
 	paged(c, views, total, params)
 }
@@ -196,9 +224,14 @@ func (s *Server) createCertificate(c *gin.Context) {
 		badRequest(c, err.Error())
 		return
 	}
-	notify := true
+	notifyOnIssue := true
 	if input.NotifyOnIssue != nil {
-		notify = *input.NotifyOnIssue
+		notifyOnIssue = *input.NotifyOnIssue
+	}
+	bindings, err := notify.Resolve(s.store.DB(), model.NotifyOwnerCertificate, input.Notifications)
+	if err != nil {
+		badRequest(c, err.Error())
+		return
 	}
 
 	cert := model.Certificate{
@@ -209,7 +242,8 @@ func (s *Server) createCertificate(c *gin.Context) {
 		OutputDir:       output,
 		RenewCron:       renewCron,
 		RenewBeforeDays: renewBeforeDays,
-		NotifyOnIssue:   notify,
+		NotifyOnIssue:   notifyOnIssue,
+		Notifications:   bindings,
 	}
 	if err := s.store.DB().Create(&cert).Error; err != nil {
 		if isUniqueViolation(err) {
@@ -222,7 +256,12 @@ func (s *Server) createCertificate(c *gin.Context) {
 
 	slog.Info("certificate created", "certificate", cert.ID, "name", cert.Name,
 		"caller", middleware.CurrentUser(c), "rid", middleware.RequestIDFrom(c))
-	created(c, s.certificateViewOf(&cert))
+	views, err := s.certificateViews([]model.Certificate{cert})
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	created(c, views[0])
 }
 
 // updateCertificate changes a certificate. The files already on disk are left
@@ -351,6 +390,17 @@ func (s *Server) updateCertificate(c *gin.Context) {
 		return
 	}
 
+	var bindings model.NotificationList
+	if input.Notifications != nil {
+		var err error
+		bindings, err = notify.Resolve(s.store.DB(), model.NotifyOwnerCertificate, input.Notifications)
+		if err != nil {
+			badRequest(c, err.Error())
+			return
+		}
+		updates["notifications"] = bindings
+	}
+
 	if len(updates) > 0 {
 		// Only the editable columns are written: the manager runs in parallel
 		// and owns last_status, not_after and the rest of the run state.
@@ -372,7 +422,12 @@ func (s *Server) updateCertificate(c *gin.Context) {
 		serverError(c, err)
 		return
 	}
-	ok(c, s.certificateViewOf(&updated))
+	views, err := s.certificateViews([]model.Certificate{updated})
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	ok(c, views[0])
 }
 
 // deleteCertificate removes the row. The files stay where they are: something
@@ -383,12 +438,23 @@ func (s *Server) deleteCertificate(c *gin.Context) {
 	if id == 0 {
 		return
 	}
-	tx := s.store.DB().Delete(&model.Certificate{}, id)
-	if tx.Error != nil {
-		serverError(c, tx.Error)
+	var deleted bool
+	err := s.store.DB().Transaction(func(tx *gorm.DB) error {
+		result := tx.Delete(&model.Certificate{}, id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return nil
+		}
+		deleted = true
+		return nil
+	})
+	if err != nil {
+		serverError(c, err)
 		return
 	}
-	if tx.RowsAffected == 0 {
+	if !deleted {
 		notFound(c, "certificate not found")
 		return
 	}
@@ -438,7 +504,12 @@ func (s *Server) issueCertificate(c *gin.Context) {
 		serverError(c, err)
 		return
 	}
-	middleware.WriteJSON(c, http.StatusAccepted, gin.H{"data": s.certificateViewOf(&cert)})
+	views, err := s.certificateViews([]model.Certificate{cert})
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	middleware.WriteJSON(c, http.StatusAccepted, gin.H{"data": views[0]})
 }
 
 // rejectDirectoryConflict answers the request with a conflict when another

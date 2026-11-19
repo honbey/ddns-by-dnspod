@@ -67,6 +67,74 @@ paths:
         "200": { $ref: "#/components/responses/Data" , description: ok }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/settings/ip-pool:
+    get:
+      tags: [settings]
+      operationId: listIPSources
+      summary: The IP detection sources, in the order the detector walks them.
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfIPSourceList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [settings]
+      operationId: createIPSource
+      summary: Add one detection source and apply the pool without a restart.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IPSourceInput" }
+      responses:
+        "201":
+          description: created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfIPSource" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/settings/ip-pool/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      tags: [settings]
+      operationId: updateIPSource
+      summary: Edit one detection source and apply the pool without a restart.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IPSourceInput" }
+      responses:
+        "200":
+          description: saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfIPSource" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [settings]
+      operationId: deleteIPSource
+      summary: Remove one detection source. Refused when it is the last enabled one.
+      responses:
+        "200":
+          description: deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfDeleted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/accounts:
     get:
       tags: [accounts]
@@ -381,23 +449,6 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
-  /api/ddns/tasks/batch:
-    post:
-      tags: [tasks]
-      operationId: batchCreateTasks
-      summary: Creates one task per sub domain and skips the ones that already exist.
-      requestBody:
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/BatchTaskInput" }
-      responses:
-        "200":
-          description: ok
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/EnvelopeOfTaskBatchResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/ddns/tasks/{id}:
     parameters:
       - { $ref: "#/components/parameters/Id" }
@@ -511,8 +562,8 @@ paths:
       tags: [history]
       operationId: listIPHistory
       summary: >-
-        The address timeline, newest first. Unlike the chart endpoint this
-        includes the baseline row of each family and carries pagination.
+        The address timeline, newest first. Each row is one address and when it
+        took effect, with how long it lasted once replaced.
       parameters:
         - { $ref: "#/components/parameters/Page" }
         - { $ref: "#/components/parameters/PageSize" }
@@ -522,7 +573,7 @@ paths:
           description: ok
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/EnvelopeOfPagedIPChange" }
+              schema: { $ref: "#/components/schemas/EnvelopeOfPagedIPHistory" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/ServerError" }
@@ -560,8 +611,8 @@ paths:
       tags: [history]
       operationId: listIPChanges
       summary: >-
-        Recent public address changes, oldest first so a chart reads left to
-        right. The first address of a family is a baseline and is excluded.
+        Recent public address periods, oldest first so a chart reads left to
+        right. The address still in place carries no duration yet.
       parameters:
         - name: limit
           in: query
@@ -572,7 +623,7 @@ paths:
           description: ok
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/EnvelopeOfIPChangePointList" }
+              schema: { $ref: "#/components/schemas/EnvelopeOfIPHistoryPointList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
@@ -641,6 +692,67 @@ paths:
         "200": { $ref: "#/components/responses/NullData" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/notify/templates:
+    get:
+      tags: [notifications]
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: event
+          in: query
+          schema: { type: string, enum: [ddns, certificate] }
+      operationId: listTemplates
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfPagedNotifyTemplate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [notifications]
+      operationId: createTemplate
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotifyTemplateInput" }
+      responses:
+        "201":
+          description: created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfNotifyTemplate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/notify/templates/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      tags: [notifications]
+      operationId: updateTemplate
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotifyTemplateInput" }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfNotifyTemplate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [notifications]
+      operationId: deleteTemplate
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /api/certificates:
     get:
@@ -904,6 +1016,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: The addressed row does not exist.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     Unauthorized:
       description: The token was rejected, or no key was sent.
       content:
@@ -990,7 +1107,7 @@ components:
         # Adding a value is a contract change: clients switch on it.
         code:
           type: string
-          enum: [no_account, duplicate_task]
+          enum: [no_account, duplicate_task, channel_in_use, template_in_use]
         request_id: { type: string }
 
     FrontendConfig:
@@ -1157,12 +1274,15 @@ components:
 
     DDNSTask:
       type: object
-      required: [id, account_id, domain, sub_domain, record_type, record_line, ttl, enabled, cron_expr, current_ip, last_status, last_message, fail_count, notify_on_change, created_at, updated_at]
+      required: [id, account_id, domain, hosts, record_type, record_line, ttl, enabled, cron_expr, current_ip, last_status, last_message, fail_count, notify_on_change, notifications, created_at, updated_at]
       properties:
         id: { type: integer }
         account_id: { type: integer }
         domain: { type: string }
-        sub_domain: { type: string }
+        hosts:
+          type: array
+          items: { type: string }
+          description: Subdomains this one task keeps pointed at the same address; @ is the apex.
         record_type: { type: string }
         record_line: { type: string }
         ttl: { type: integer }
@@ -1175,21 +1295,33 @@ components:
         last_message: { type: string }
         fail_count: { type: integer }
         notify_on_change: { type: boolean }
+        notifications:
+          type: array
+          items: { $ref: "#/components/schemas/NotifyBindingView" }
         created_at: { type: string }
         updated_at: { type: string }
     TaskInput:
       type: object
-      required: [account_id, domain, sub_domain]
+      required: [account_id, domain, hosts]
       properties:
         account_id: { type: integer }
         domain: { type: string }
-        sub_domain: { type: string }
+        hosts:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string }
+          description: Subdomains kept pointed at the same address; an empty string means @.
         record_type: { type: string, enum: [A, AAAA], description: Only address records are kept up to date. }
         record_line: { type: string }
         ttl: { type: integer }
         enabled: { type: boolean }
         cron_expr: { type: string }
         notify_on_change: { type: boolean }
+        notifications:
+          type: array
+          items: { $ref: "#/components/schemas/NotifyBindingInput" }
+          description: Omitted keeps the stored bindings on update; a new task starts with none.
     ImportInput:
       type: object
       required: [group_id, account_id]
@@ -1201,35 +1333,10 @@ components:
         enabled: { type: boolean }
     ImportResult:
       type: object
-      required: [created, skipped, task_ids]
+      required: [created_hosts, skipped_hosts, task_ids]
       properties:
-        created: { type: integer }
-        skipped: { type: integer }
-        task_ids: { type: array, items: { type: integer } }
-    BatchTaskInput:
-      type: object
-      required: [account_id, domain, sub_domains]
-      properties:
-        account_id: { type: integer }
-        domain: { type: string }
-        sub_domains:
-          type: array
-          minItems: 1
-          maxItems: 100
-          items: { type: string }
-          description: One task per entry, at most 100; the caller has already split and trimmed them.
-        record_type: { type: string, enum: [A, AAAA], description: Only address records are kept up to date. }
-        record_line: { type: string }
-        ttl: { type: integer }
-        enabled: { type: boolean }
-        cron_expr: { type: string }
-        notify_on_change: { type: boolean }
-    TaskBatchResult:
-      type: object
-      required: [created, skipped, task_ids]
-      properties:
-        created: { type: integer }
-        skipped: { type: integer, description: Hosts that already had a task. }
+        created_hosts: { type: integer }
+        skipped_hosts: { type: integer }
         task_ids: { type: array, items: { type: integer } }
     IPHistoryImportError:
       type: object
@@ -1271,12 +1378,24 @@ components:
           items: { $ref: "#/components/schemas/IPHistoryImportError" }
     RunResult:
       type: object
-      required: [task_id, domain, sub_domain, record_type, old_ip, new_ip, status, message, changed]
+      required: [task_id, status, changed, message, records]
+      properties:
+        task_id: { type: integer }
+        status: { type: string }
+        changed: { type: boolean, description: At least one host was updated. }
+        message: { type: string }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/RunRecord" }
+    RunRecord:
+      type: object
+      required: [sub_domain, record_type, status, message, changed]
       properties:
         task_id: { type: integer }
         domain: { type: string }
         sub_domain: { type: string }
         record_type: { type: string }
+        record_id: { type: integer, nullable: true }
         old_ip: { type: string }
         new_ip: { type: string }
         status: { type: string }
@@ -1300,27 +1419,29 @@ components:
         message: { type: string }
         duration_sec: { type: integer, nullable: true }
         created_at: { type: string }
-    IPChangePoint:
+    IPHistoryPoint:
       type: object
-      required: [time, family, old_ip, new_ip]
+      required: [time, family, ip]
       properties:
         time: { type: string }
         family: { type: string }
-        old_ip: { type: string }
-        new_ip: { type: string }
-        duration_sec: { type: integer, nullable: true }
-    IPChange:
+        ip: { type: string }
+        duration_sec:
+          type: integer
+          nullable: true
+          description: How long the address was in place; null while it is still current.
+    IPHistory:
       type: object
-      required: [id, family, old_ip, new_ip, created_at]
+      required: [id, family, ip, created_at]
       properties:
         id: { type: integer }
         family: { type: string, enum: [v4, v6] }
-        old_ip:
-          type: string
-          description: Empty on the first row of a family, which is only a baseline.
-        new_ip: { type: string }
-        duration_sec: { type: integer, nullable: true }
-        created_at: { type: string, format: date-time }
+        ip: { type: string }
+        duration_sec:
+          type: integer
+          nullable: true
+          description: How long the address was in place; null while it is still current.
+        created_at: { type: string, format: date-time, description: When this address took effect. }
 
     NotifyChannel:
       type: object
@@ -1330,7 +1451,7 @@ components:
         name: { type: string }
         type: { type: string }
         enabled: { type: boolean }
-        config: { type: string, description: JSON text; its shape depends on the type. }
+        config: { type: string, description: "JSON text of the transport settings; its shape depends on the type." }
         created_at: { type: string }
         updated_at: { type: string }
     ChannelInput:
@@ -1341,10 +1462,59 @@ components:
         type: { type: string }
         enabled: { type: boolean }
         config: { type: object, additionalProperties: true }
+    NotifyTemplate:
+      type: object
+      required: [id, name, event, body, created_at, updated_at]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        event: { type: string, enum: [ddns, certificate] }
+        body:
+          type: string
+          description: Go text/template over the message; it renders the body only.
+        created_at: { type: string }
+        updated_at: { type: string }
+    NotifyTemplateInput:
+      type: object
+      required: [name, event, body]
+      properties:
+        name: { type: string }
+        event: { type: string, enum: [ddns, certificate] }
+        body: { type: string }
+    NotifyBindingInput:
+      type: object
+      required: [channel_id, template_id]
+      properties:
+        channel_id: { type: integer }
+        template_id: { type: integer }
+        title:
+          type: string
+          description: Subject override; empty uses the built-in title.
+        tags:
+          type: string
+          description: "Comma-separated tags; ntfy sends them as a header, webhook templates can read {{.Tags}}."
+        headers:
+          type: object
+          additionalProperties: { type: string }
+    NotifyBindingView:
+      type: object
+      required: [channel_id, channel_name, channel_type, template_id, template_name, template_event, title, tags, headers]
+      properties:
+        channel_id: { type: integer }
+        channel_name: { type: string }
+        channel_type: { type: string }
+        template_id: { type: integer }
+        template_name: { type: string }
+        template_event: { type: string, enum: [ddns, certificate] }
+        title: { type: string }
+        tags: { type: string }
+        headers:
+          type: object
+          additionalProperties: { type: string }
 
     Certificate:
       type: object
-      required: [id, name, account_id, domains, key_type, output_dir, output_path, renew_cron, renew_before_days, notify_on_issue, last_status, last_message, fail_count, created_at, updated_at]
+      required: [id, name, account_id, domains, key_type, output_dir, output_path, renew_cron, renew_before_days, notify_on_issue, notifications, last_status, last_message, fail_count, created_at, updated_at]
       properties:
         id: { type: integer }
         name: { type: string }
@@ -1360,6 +1530,9 @@ components:
           type: integer
           description: Days before expiry to renew; 0 uses acme.renew_before_days.
         notify_on_issue: { type: boolean }
+        notifications:
+          type: array
+          items: { $ref: "#/components/schemas/NotifyBindingView" }
         last_issued_at: { type: string, nullable: true }
         not_after: { type: string, nullable: true }
         last_status: { type: string }
@@ -1379,6 +1552,10 @@ components:
         renew_cron: { type: string }
         renew_before_days: { type: integer }
         notify_on_issue: { type: boolean }
+        notifications:
+          type: array
+          items: { $ref: "#/components/schemas/NotifyBindingInput" }
+          description: Omitted keeps the stored bindings on update; a new certificate starts with none.
 
     APIKey:
       type: object
@@ -1412,14 +1589,31 @@ components:
         account_id: { type: integer }
         enabled: { type: boolean }
 
-    PublicIP:
+    IPSource:
       type: object
-      required: [ip, family, available]
+      required: [id, name, url, family, path, status, comment]
       properties:
-        ip: { type: string }
-        family: { type: string }
-        available: { type: boolean }
-        message: { type: string }
+        id: { type: integer }
+        name: { type: string, description: Display name of the source. }
+        url: { type: string }
+        family: { type: string, enum: [v4, v6] }
+        path:
+          type: string
+          description: Dotted JSON path to the address (e.g. `data.ip`); empty means the response body is the address itself.
+        status: { type: boolean, description: Only enabled sources are probed. }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    IPSourceInput:
+      type: object
+      required: [name, url, family]
+      properties:
+        name: { type: string }
+        url: { type: string }
+        family: { type: string, enum: [v4, v6] }
+        path: { type: string }
+        status: { type: boolean }
+        comment: { type: string }
 
     PagedAccount:
       allOf:
@@ -1457,6 +1651,15 @@ components:
             items:
               type: array
               items: { $ref: "#/components/schemas/NotifyChannel" }
+    PagedNotifyTemplate:
+      allOf:
+        - $ref: "#/components/schemas/Paged"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: "#/components/schemas/NotifyTemplate" }
     PagedDnsRecord:
       allOf:
         - $ref: "#/components/schemas/Paged"
@@ -1484,7 +1687,7 @@ components:
             items:
               type: array
               items: { $ref: "#/components/schemas/HistoryEntry" }
-    PagedIPChange:
+    PagedIPHistory:
       allOf:
         - $ref: "#/components/schemas/Paged"
         - type: object
@@ -1492,7 +1695,7 @@ components:
           properties:
             items:
               type: array
-              items: { $ref: "#/components/schemas/IPChange" }
+              items: { $ref: "#/components/schemas/IPHistory" }
 
     EnvelopeOfPagedAccount:
       allOf:
@@ -1518,6 +1721,18 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/PagedNotifyChannel" }
+    EnvelopeOfPagedNotifyTemplate:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/PagedNotifyTemplate" }
+    EnvelopeOfNotifyTemplate:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/NotifyTemplate" }
     EnvelopeOfAccount:
       allOf:
         - $ref: "#/components/schemas/Envelope"
@@ -1586,32 +1801,26 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/ImportResult" }
-    EnvelopeOfTaskBatchResult:
-      allOf:
-        - $ref: "#/components/schemas/Envelope"
-        - type: object
-          properties:
-            data: { $ref: "#/components/schemas/TaskBatchResult" }
     EnvelopeOfRunResult:
       allOf:
         - $ref: "#/components/schemas/Envelope"
         - type: object
           properties:
             data: { $ref: "#/components/schemas/RunResult" }
-    EnvelopeOfIPChangePointList:
+    EnvelopeOfIPHistoryPointList:
       allOf:
         - $ref: "#/components/schemas/Envelope"
         - type: object
           properties:
             data:
               type: array
-              items: { $ref: "#/components/schemas/IPChangePoint" }
-    EnvelopeOfPagedIPChange:
+              items: { $ref: "#/components/schemas/IPHistoryPoint" }
+    EnvelopeOfPagedIPHistory:
       allOf:
         - $ref: "#/components/schemas/Envelope"
         - type: object
           properties:
-            data: { $ref: "#/components/schemas/PagedIPChange" }
+            data: { $ref: "#/components/schemas/PagedIPHistory" }
     EnvelopeOfIPHistoryImportResult:
       allOf:
         - $ref: "#/components/schemas/Envelope"
@@ -1642,12 +1851,40 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/APIKeyCreated" }
-    EnvelopeOfPublicIP:
+    Deleted:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: integer }
+
+    PagedIPSource:
+      allOf:
+        - $ref: "#/components/schemas/Paged"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: "#/components/schemas/IPSource" }
+
+    EnvelopeOfDeleted:
       allOf:
         - $ref: "#/components/schemas/Envelope"
         - type: object
           properties:
-            data: { $ref: "#/components/schemas/PublicIP" }
+            data: { $ref: "#/components/schemas/Deleted" }
+    EnvelopeOfIPSource:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/IPSource" }
+    EnvelopeOfIPSourceList:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/PagedIPSource" }
 
 security:
   - BearerAuth: []

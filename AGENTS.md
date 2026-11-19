@@ -54,24 +54,25 @@ make version
   （CI 校验漂移）；`contract_test.go` 双向比对路由表并校验响应
 - **DDNS 执行**：按 `(账号, 域名, 地址族)` 分组，整组共享一次 IP 探测与记录列表，组内串行；
   以 DNSPod 真实记录为准，同主机同类型同线路只取第一条；探测源逐个尝试；失败只在首次写历史，
-  SKIP 不写历史；通知按运行聚合（`buildRunMessage`），整组结束发一次
-- **两套历史**：`ddns_history` 按任务；`public_ip_changes` 按主机（一个地址族一行，首行是基线，
-  `/stats/ip-changes` 排除）
+  SKIP 不写历史；通知按任务聚合（`buildRunMessage`，一个任务一条消息），整组结束统一发
+- **两套历史**：`ddns_history` 按任务；`public_ip_history` 按主机（一行一个地址与其生效时刻，
+  持续时间写在被替换的那一行，仍在用的地址没有持续时间）
 - **数据模型**：`DDNSTask` 声明 `Account` 关联，故 `account_id` 有外键；`Certificate` 不声明。
   删账号的引用检查在 `deleteAccount`（任务 + 证书），外键是兜底
 - **证书**：`internal/acme` 只做 DNS-01，TXT 记录复用 `internal/dnspod` 与所选账号；文件写
   `<acme.output_dir>/<子目录>/{cert,chain,fullchain,privkey}.pem`（certbot 命名，临时文件 + rename，
   私钥权限 `acme.key_mode` 默认 0600，链为空时删掉上一轮 `chain.pem`）；签发后台执行，
   `last_status`（RUNNING -> OK/FAIL）是 UI 唯一进度（接口 202）；ACME 账号密钥加密存
-  `acme_accounts`（按 directory 唯一，撞索引时回读）；删证书不碰磁盘；`/config.json` 下发
+  `settings` 表键 `acme.account`（按 directory 分条）；删证书不碰磁盘；`/config.json` 下发
   `acmeEnabled`（= `acme.enabled`），前端据此隐藏入口，服务端 503 是唯一权威
 - **证书并发与关停**：同时最多 `maxConcurrentIssuances`（2）张，排队时间算进该 run 的超时；
   关停顺序停调度器 -> 关 HTTP -> `Manager.Wait`（最多 10s）-> 关库；`inflight.Add` 必须在
   goroutine 启动前；`Start` 的 goroutine 带 recover；`notify` 的域名列表可能为空
 - **缓存**：`dnspod/cache.go` 泛型 TTL 缓存规避 429；`clientCache` 按账号复用，账号增删改时 `remove()`
 - **配置**：默认值 -> YAML(`-c`) -> 环境变量（`DDNS_` + 大写路径）。每个 key 都要 `SetDefault`；
-  `ipdetect` 地址池默认为空；只有 `notifier.allow_private` 能用环境变量传列表；
-  `DDNS_CRYPTO_KEY` 优先于 `crypto.key_file`；`Validate()` 只告警
+  公网地址来源不在配置里（`ip_pool` 表，`Settings -> IP pool` 维护），只有
+  `notifier.allow_private` 能用环境变量传列表；`DDNS_CRYPTO_KEY` 优先于 `crypto.key_file`；
+  `Validate()` 只告警
 - **前端运行时配置**：SPA 的 `/config.json` 由服务端用 `oidc.*` + `frontend.*` + `acme.enabled`
   现算；`frontend/public/config.json` 只在非 Go 静态托管时有意义
 - **测试夹具**：`internal/api` 的 `newTestServer` 用 `:memory:`；要重开库的测试自己给路径

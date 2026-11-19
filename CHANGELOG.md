@@ -9,6 +9,15 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
 
 ### 新增
 
+- 设置区：侧栏第三组改为可展开的「设置」二级菜单，含「通知」与「IP 地址池」；
+  设置页改为普通页面布局，个人偏好仍留在 `/me`。侧栏分组分割线与菜单高亮等宽。
+- 通知模板：`notify_templates` 保存消息正文（Go template），按 DDNS / 证书事件区分；
+  任务与证书可为每个通知渠道绑定一个模板，并单独设置标题、tags 与自定义 header。
+- 多主机 DDNS 任务：一个任务可管理同一域名下的多个主机（`@`、`www`、`git`...），共享账号、
+  记录类型、线路、周期与通知设置；变更历史仍按主机记录。
+- 渠道类型图标：ntfy 使用官方标识重绘的单色线性图标。
+- `settings` 表：键值形式保存部署状态，现用于 ACME 账户密钥（`acme.account`，按 directory
+  分条）。IP 地址池改为独立单表 `ip_pool`，可在界面增删来源、开关与备注并即时生效。
 - 证书检查周期：`Certificate` 新增 `renew_cron`（五段 cron，空表示只手动续期）与
   `renew_before_days`（到期前几天续期，0 表示用 `acme.renew_before_days`，上限 60）。
   调度器改为每分钟一次 tick，只处理表达式命中当分钟的证书；进程启动约一分钟后额外补查
@@ -26,15 +35,54 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
 
 ### 变更（不兼容）
 
+- 任务 `sub_domain` 改为 `hosts` 数组；批量创建接口 `POST /api/ddns/tasks/batch` 移除，
+  一次创建的主机集合就是一条任务。旧数据库启动时自动把单个 `sub_domain` 迁到 `hosts`。
+- 通知渠道只保存端点与鉴权（ntfy 另有 topic、priority），事件订阅、模板、tags、headers
+  移到绑定与模板；旧渠道的模板/tags/headers 不迁移，任务与证书需重新绑定后才会发送通知。
+- 通知页从 `/notifications` 迁至 `/settings/notifications`，页内 tab（`#channels` / `#templates`）区分渠道与模板；`/settings/templates` 重定向到通知页的模板 tab。
+- 通知渠道与模板删除时，"被引用"检查改为扫描任务与证书的 JSON 通知列表；`NotifyBindingView`
+  不再带 `id`。
+- `notify_bindings` 表删除：任务与证书的通知配置以 JSON 列 `notifications` 存在各自的行上，
+  随 owner 一起增删。旧行启动时自动折入任务/证书。
+- `acme_accounts` 表删除：账户密钥移入 `settings` 的 `acme.account`，启动时自动迁移。
+- `public_ip_changes` 更名 `public_ip_history`：每行只存一个 IP 与其生效时刻，持续时间在被
+  替换时写入该行；`/history/ip-changes` 与 `/stats/ip-changes` 的载荷改为
+  `{family, ip, created_at, duration_sec}`（无 `old_ip`/`new_ip`）。旧行启动时自动迁移。
+- IP 地址池改 `ip_pool` 单表 CRUD（`GET/POST /api/settings/ip-pool`、`PUT/DELETE /{id}`），
+  行含 name/url/family/path/status/comment；path 为点分字符串，`""` 表示取文本响应。
+  配置文件 `ipdetect.v4/v6/v4_json/v6_json` 来源段删除，旧 `ipdetect.pool` 设置行自动迁入
+  新表后删除；配置文件里仍列着的来源在首次启动时导入一次，之后只读数据库里的行。
+  检测只走启用的来源，停用或删除最后一个可用来源会被拒绝，池为空时启动会告警。
+  列表接口与其他列表一样分页（`page`/`page_size`）。
+- 运行结果改为任务级：返回每台主机的记录数组，而不是单条结果。
+- 从 DNSPod 分组导入改为每个记录线路一条多主机任务，结果字段为 `created_hosts` /
+  `skipped_hosts`。
 - `Certificate.auto_renew` 移除，改用 `renew_cron`。升级时旧开关只消费一次：`auto_renew=1`
   的行补上默认表达式后清零，之后用户改回「手动」不会再被重新打开。请求里仍发送
   `auto_renew` 会返回 400 并提示改用 `renew_cron`。
 - 证书列表不再显示服务端的输出目录：那是部署配置，`output_path` 仍在接口里。
+- IP 来源创建（`POST /api/settings/ip-pool`）返回 201 而非 200；来源 URL 不再接受带凭据的
+  写法（`user:pass@host`），凭据会随行入库并进入错误日志。
+- 通知模板在被任务或证书绑定引用时不能改事件，返回 409（`template_in_use`）：改事件会让
+  既有绑定永远静默跳过。
+- `public_ip_history` 随 `history.retention_days` 清理旧行，仍在用的地址行（无持续时间）
+  保留；此前只有 `ddns_history` 受保留期约束。
 
 ### 修复
 
 - 消除严格 CSP 下的违规报告：zod 首次解析会探测 `Function('')`，异常虽被吞掉，浏览器
   仍记为 `script-src` 违规。入口处 `z.config({ jitless: true })` 关掉 JIT，走非 JIT 解析。
+- IP 探测失败的错误串不再携带上游响应体，避免非 IP 的响应内容进日志。
+- IP 来源的"至少一个启用来源"守卫改为按地址族：有启用的 A / AAAA 任务时，v4 / v6 各自
+  必须保留启用来源（改 family 计入移除）；整池仍至少保留一个启用来源。
+- `ipdetect.pool` 遗留键解析失败时不再跳过配置文件来源的导入；ACME 账户迁移的写入与旧表
+  删除放进同一事务。
+- `RecordPublicIPHistory` 的旧地址收尾与新行写入放进同一事务。
+- 运行通知的更新计数只算真正更新的记录（此前未变更的记录也计入）；一轮通知发送加 30s
+  总预算；证书签发的通知改在并发名额释放后发送，慢渠道不再占住名额。
+- 同一地址族的并发 IP 探测合并为一次：Run All 不再每个任务各探一遍公网地址。
+- 证书签发 202 响应补上 `notifications` 字段，与列表、详情的形状一致。
+- 通知发送跳过（渠道停用、模板事件不匹配）时记告警日志，不再静默丢弃。
 
 ## [2.1.0] - 2026-11-10
 

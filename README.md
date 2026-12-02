@@ -64,14 +64,16 @@ nginx 只需普通反代，无需鉴权配置。
 - **探针**：`/api/health` 存活、`/api/ready` 就绪（数据库 + IdP）。容器 healthcheck 是
   `ddns-server -healthcheck`，探 `/api/health`；就绪留给负载均衡。容器里用
   `DDNS_SERVER_LISTEN` 改监听地址，HEALTHCHECK 不带 `-c`。
-- **备份**：sqlite 开 WAL，**运行中直接拷 `ddns.db` 会丢未 checkpoint 的事务**。用内置参数：
+- **备份**：sqlite 开 WAL，**运行中直接拷 `ddns.db` 会丢未 checkpoint 的事务**。开
+  `backup.enabled` 后系统自己定时快照（保留策略、完整性校验、失败走默认通知）；手动兜底：
 
   ```bash
   ./bin/ddns-server -c config.yml -backup backups/ddns-$(date +%F).db
   ```
 
   产物权限 0600；参数需与服务器**同一份 `-c` 配置**，因为要指向同一个 `database.path`。
-  恢复 = 停进程 -> 覆盖 `database.path` -> 起进程 -> 看 `/api/ready`。
+  恢复 = 停进程 -> 覆盖 `database.path`（**连同密钥文件，见下**）-> 起进程 -> 看 `/api/ready`。
+  密钥轮换（`-rotate-key` / `-rekey`）、迁移约定与 schema 总览见 [`docs/database.md`](docs/database.md)。
 - **日志**：`log/slog` 写 stderr，`server.log_format: json` 交给采集；访问日志带 `rid` 与 `caller`。
 - **版本**：`./bin/ddns-server -version`，取自 `backend/openapi.yml` 的 `info.version`。
 - **指标**：`/metrics` 默认关闭且不带鉴权，打开时把该 location 限制在内网。
@@ -79,7 +81,8 @@ nginx 只需普通反代，无需鉴权配置。
 ## 配置
 
 `config.example.yml` 是全量参考（复制为 `config.local.yml`，用 `-c` 指定）；compose 部署用
-`.env.example`，不需要 YAML。配置项一般用 `DDNS_` + 大写路径覆盖：
+`.env.example`，不需要 YAML。静态 / 运行时 / 秘密三类配置的完整划分与环境变量对照见
+[`docs/configuration.md`](docs/configuration.md)。配置项一般用 `DDNS_` + 大写路径覆盖：
 
 | 环境变量 | 对应配置 |
 | --- | --- |
@@ -134,6 +137,7 @@ backend/                    Go 后端
     acme/                   ACME（Let's Encrypt）签发与续期
     api/                    HTTP 接口与鉴权中间件
     auth/                   Bearer 令牌校验（JWKS 验签，opaque 回落 userinfo）
+    backup/                 定时快照、完整性校验与保留策略
     config/                 配置加载
     ddns/                   任务执行器与 cron 调度器
     dnspod/                 腾讯云 SDK 封装

@@ -160,6 +160,7 @@ func main() {
 	setupLogging(cfg.Server.LogFormat, level)
 
 	slog.Info("configuration loaded",
+		"version", config.Version,
 		"listen", cfg.Server.Listen,
 		"mode", cfg.Server.Mode,
 		"log_format", cfg.Server.LogFormat,

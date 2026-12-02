@@ -198,83 +198,6 @@ type IPDetectConfig struct {
 	Defaults []ipdetect.DefaultSource `mapstructure:"-"`
 }
 
-// LegacyIPSource is one detection source as the configuration file used to
-// describe it, before the sources moved into the database.
-//
-// The file is read once, at startup, so a deployment that kept its sources
-// there does not lose them when it upgrades; the rows that land in the table
-// are then the only ones read.
-type LegacyIPSource struct {
-	URL    string
-	Path   []string
-	Family string
-}
-
-// legacyIPSources reads the detection sources of a configuration file that
-// still lists them under ipdetect, in the shape they used to have.
-//
-// The file may name plain sources (a list of URLs) and JSON ones (a list of
-// url/path pairs). Both are read; a source with neither is ignored, because
-// there is nothing to probe.
-func legacyIPSources(v *viper.Viper) []LegacyIPSource {
-	var sources []LegacyIPSource
-
-	for _, family := range []struct {
-		key    string
-		family string
-	}{
-		{"ipdetect.v4", "v4"},
-		{"ipdetect.v6", "v6"},
-	} {
-		for _, url := range v.GetStringSlice(family.key) {
-			url = strings.TrimSpace(url)
-			if url == "" {
-				continue
-			}
-			sources = append(sources, LegacyIPSource{URL: url, Family: family.family})
-		}
-	}
-
-	for _, family := range []struct {
-		key    string
-		family string
-	}{
-		{"ipdetect.v4_json", "v4"},
-		{"ipdetect.v6_json", "v6"},
-	} {
-		var list []struct {
-			URL  string   `mapstructure:"url"`
-			Path []string `mapstructure:"path"`
-		}
-		if err := v.UnmarshalKey(family.key, &list); err != nil {
-			continue
-		}
-		for _, item := range list {
-			url := strings.TrimSpace(item.URL)
-			if url == "" {
-				continue
-			}
-			path := make([]string, 0, len(item.Path))
-			for _, segment := range item.Path {
-				segment = strings.TrimSpace(segment)
-				if segment == "" {
-					continue
-				}
-				path = append(path, segment)
-			}
-			// A JSON source without a path read the "ip" key back then, and
-			// the detector reads the body as plain text now: without the path
-			// the source would answer with a whole document.
-			if len(path) == 0 {
-				path = []string{"ip"}
-			}
-			sources = append(sources, LegacyIPSource{URL: url, Path: path, Family: family.family})
-		}
-	}
-
-	return sources
-}
-
 // loadDefaultSources reads the fallback pool file, if it exists.
 //
 // A missing file is ordinary: the pool normally comes from the database. A
@@ -452,11 +375,7 @@ type Config struct {
 	ACME      ACMEConfig      `mapstructure:"acme"`
 	Notifier  NotifierConfig  `mapstructure:"notifier"`
 
-	// LegacyIPSources holds the detection sources of a configuration file that
-	// still lists them under ipdetect. They are read once, at startup, so an
-	// upgraded deployment does not lose the sources it had; the rows that land
-	// in the database are the only ones read afterwards.
-	LegacyIPSources []LegacyIPSource `mapstructure:"-"`
+
 }
 
 func setDefaults(v *viper.Viper) {
@@ -712,11 +631,6 @@ func Load(path string) (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
-
-	// The detection sources live in the database now. A configuration file
-	// that still lists them is read once, so an upgraded deployment keeps the
-	// sources it had instead of finding an empty pool.
-	cfg.LegacyIPSources = legacyIPSources(v)
 
 	// The fallback pool is deployment configuration like the rest of this
 	// file, so a broken one stops the start: silently detecting with nothing

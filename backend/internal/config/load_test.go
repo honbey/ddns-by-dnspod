@@ -1,8 +1,6 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -64,45 +62,3 @@ func TestLoadDefaultsTheAudienceToTheClientID(t *testing.T) {
 	}
 }
 
-// A configuration file that still lists its detection sources is read once, so
-// an upgraded deployment keeps them instead of finding an empty pool.
-func TestLoadReadsLegacyIPSources(t *testing.T) {
-	t.Setenv("AUTH_DISABLED", "true")
-
-	path := filepath.Join(t.TempDir(), "config.yml")
-	content := `oidc:
-  disabled: true
-ipdetect:
-  timeout: 30
-  v4:
-    - "https://v4.example.com/ip"
-  v6:
-    - "https://v6.example.com/ip"
-  v4_json:
-    - url: "https://json.example.com/ip"
-      path:
-        - "data"
-        - "ip"
-`
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("write the config: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if len(cfg.LegacyIPSources) != 3 {
-		t.Fatalf("legacy sources = %+v, want three", cfg.LegacyIPSources)
-	}
-	if cfg.LegacyIPSources[0].URL != "https://v4.example.com/ip" ||
-		cfg.LegacyIPSources[0].Family != "v4" {
-		t.Errorf("first source = %+v", cfg.LegacyIPSources[0])
-	}
-	if cfg.LegacyIPSources[1].Family != "v6" {
-		t.Errorf("second source = %+v", cfg.LegacyIPSources[1])
-	}
-	if len(cfg.LegacyIPSources[2].Path) != 2 || cfg.LegacyIPSources[2].Path[1] != "ip" {
-		t.Errorf("third source = %+v", cfg.LegacyIPSources[2])
-	}
-}

@@ -23,27 +23,24 @@
 ## 迁移约定
 
 Schema 变更是**版本化**的: 每个步骤在 [`store/migrate.go`](../backend/internal/store/migrate.go)
-的清单里有一个 ID (形如 `0004_public_ip_changes_to_history`), 应用一次, 把 ID 记进
-`schema_migrations`, 之后任何启动都不再执行. 步骤是**单向**的, 没有回滚函数;
-撤销一个已发布的步骤 = 写一个新步骤.
+的清单里有一个 ID, 应用一次, 把 ID 记进 `schema_migrations`, 之后任何启动都不再执行.
+步骤是**单向**的, 没有回滚函数; 撤销一个已发布的步骤 = 写一个新步骤.
 
 现行版本清单:
 
 | ID | 内容 |
 | --- | --- |
 | `0001_baseline` | 当前完整 schema (AutoMigrate 11 个模型) |
-| `0002_task_sub_domain_to_hosts` | 旧 `sub_domain` 列的数据移入 `hosts` 并删列 |
-| `0003_ip_pool_to_ip_sources` | `settings[ipdetect.pool]` 移入 `ip_pool` |
-| `0004_public_ip_changes_to_history` | 旧 `public_ip_changes` 表移入 `public_ip_history` |
-| `0005_notify_bindings_to_json` | 旧 `notify_bindings` 表移入 JSON 绑定 |
-| `0006_acme_accounts_to_settings` | 旧 `acme_accounts` 表移入 `settings[acme.account]` |
+
+版本化之前的库不在数据搬运范围内: 数据量小, 升级时重建数据库即可. 清单末尾就是未来步骤的
+扩展位, 无须改动启动接线.
 
 **加一个新迁移**:
 
 1. 在 `schemaMigrations` 清单末尾追加一条, ID 用下一个四位序号 + 下划线描述.
 2. 步骤必须**幂等**: 守卫条件 (表/列/键是否存在) 决定做不做, 崩溃在步骤与记录之间时重跑不破坏已做的一半.
 3. 不改任何已发布步骤; 已应用的步骤在旧库上重放必须仍是 no-op.
-4. 测试: 用临时文件库先造出"旧形状", 清空 `schema_migrations`, 重新 `New`, 断言数据搬走且旧形状消失. 现有迁移测试就是这个模式.
+4. 测试: 在临时库上断言新步骤应用一次并记录版本 (`TestMigrateFutureStep` 是模板).
 
 两道配套保护:
 

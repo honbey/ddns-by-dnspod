@@ -58,10 +58,10 @@ make version
   自己形状的文件。手动兜底 `-backup <path>`，与服务器同一份 `-c`；运行中拷 `ddns.db` 会丢
   WAL 写入。启用时 `backup.schedule` 非法拒绝启动
 - **迁移**：`store/migrate.go` 是 gormigrate 版本化清单（`schema_migrations` 表），步骤单向、
-  幂等（守卫条件决定做不做），`0001_baseline` = 当前完整 schema 的 AutoMigrate，0002-0006 是
-  历史数据迁移。加迁移 = 追加新 ID，不改已发布步骤；版本表出现本构建不认识的 ID 拒绝启动
-  （`ValidateUnknownMigrations`）。`settings[app.version]` 记最后写库的二进制版本（合法
-  semver 才记，`dev` 不记不拒），库比正式二进制新时拒绝启动
+  幂等（守卫条件决定做不做），目前只有 `0001_baseline`（11 模型 AutoMigrate），清单末尾是未来
+  版本的扩展位；版本化之前的库不搬运数据，重建即可。加迁移 = 追加新 ID，不改已发布步骤；
+  版本表出现本构建不认识的 ID 拒绝启动（`ValidateUnknownMigrations`）。`settings[app.version]`
+  记最后写库的二进制版本（合法 semver 才记，`dev` 不记不拒），库比正式二进制新时拒绝启动
 - **契约**：`backend/openapi.yml` 是载荷形状的唯一来源，`src/api-types.gen.ts` 由它生成并入库
   （CI 校验漂移）；`contract_test.go` 双向比对路由表并校验响应
 - **DDNS 执行**：按 `(账号, 域名, 地址族)` 分组，整组共享一次 IP 探测与记录列表，组内串行；

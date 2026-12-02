@@ -142,13 +142,12 @@ func New(cfg *config.Config) (*Store, error) {
 	sqlDB.SetMaxOpenConns(1)
 
 	// Each step applies once and records itself, so a database can be told
-	// which schema it is on and no step ever runs twice. Migrations run
-	// outside a transaction: the task-hosts step toggles the foreign_keys
-	// pragma, and SQLite ignores a pragma set inside a transaction.
+	// which schema it is on and no step ever runs twice. The baseline is the
+	// only step today; future ones are appended to schemaMigrations.
 	mig := gormigrate.New(db, &gormigrate.Options{
-		TableName:                   "schema_migrations",
-		ValidateUnknownMigrations:   true,
-	}, schemaMigrations(cfg.LegacyIPSources))
+		TableName:                 "schema_migrations",
+		ValidateUnknownMigrations: true,
+	}, schemaMigrations())
 	if err := mig.Migrate(); err != nil {
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}

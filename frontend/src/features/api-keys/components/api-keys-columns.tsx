@@ -5,7 +5,6 @@ import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { type APIKey } from '@/lib/types'
 import { formatTime } from '@/lib/format'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,11 +14,11 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { DataTableColumnHeader } from '@/components/data-table'
 import { RowSwitch } from '@/components/data-table/row-switch'
+import { selectColumn } from '@/components/data-table/select-column'
 import { i18n } from '@/i18n'
 
 export type APIKeyRowActions = {
   onEdit: (key: APIKey) => void
-  /** Resolves when the change has landed, so the switch knows it can let go. */
   onToggle: (key: APIKey) => Promise<unknown>
   onDelete: (key: APIKey) => void
 }
@@ -44,31 +43,7 @@ export function useApiKeysColumns(
 ): ColumnDef<APIKey>[] {
   const { t } = useTranslation()
   return [
-    {
-      id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          checked={
-            table.getIsAllPageRowsSelected() ||
-            (table.getIsSomePageRowsSelected() && 'indeterminate')
-          }
-          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-          aria-label={t('common.selectAll')}
-          className='translate-y-[2px]'
-        />
-      ),
-      cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label={t('common.selectRow')}
-          className='translate-y-[2px]'
-        />
-      ),
-      enableSorting: false,
-      enableHiding: false,
-      meta: { className: 'w-8' },
-    },
+    selectColumn<APIKey>(t),
     {
       id: 'name',
       accessorFn: (key) => key.name,

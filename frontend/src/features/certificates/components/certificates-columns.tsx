@@ -6,7 +6,6 @@ import { type Certificate } from '@/lib/types'
 import { formatTime } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,13 +16,13 @@ import {
 import { DataTableColumnHeader } from '@/components/data-table'
 import { LastRunCell } from '@/components/data-table/last-run-cell'
 import { RowSwitch } from '@/components/data-table/row-switch'
+import { selectColumn } from '@/components/data-table/select-column'
 import { expiryLabel, expiryOf, keyTypeLabel } from './certificate-types'
 
 export type CertificateRowActions = {
   /** Starts an issuance; from there the row reports the run. */
   onIssue: (cert: Certificate) => void
   onEdit: (cert: Certificate) => void
-  /** Resolves when the change has landed, so the switch knows it can let go. */
   onToggleNotify: (cert: Certificate) => Promise<unknown>
   onDelete: (cert: Certificate) => void
 }
@@ -44,31 +43,7 @@ export function useCertificatesColumns(
 ): ColumnDef<Certificate>[] {
   const { t } = useTranslation()
   return [
-    {
-      id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          checked={
-            table.getIsAllPageRowsSelected() ||
-            (table.getIsSomePageRowsSelected() && 'indeterminate')
-          }
-          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-          aria-label={t('common.selectAll')}
-          className='translate-y-[2px]'
-        />
-      ),
-      cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label={t('common.selectRow')}
-          className='translate-y-[2px]'
-        />
-      ),
-      enableSorting: false,
-      enableHiding: false,
-      meta: { className: 'w-8' },
-    },
+    selectColumn<Certificate>(t),
     {
       id: 'name',
       accessorFn: (cert) => cert.name,

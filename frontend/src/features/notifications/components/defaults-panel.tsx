@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { ContentSection } from '@/features/settings/components/content-section'
 import { listTemplates } from '@/features/templates/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -109,11 +110,7 @@ export function DefaultsPanel() {
           // An empty rows state is not the stored state while the query is
           // still loading or has failed: saving it would wipe the defaults.
           disabled={saving || invalid || failed || defaultsQuery.isPending}
-          onClick={() =>
-            void save(rows).catch(() => {
-              // Reported by the mutation's own onError.
-            })
-          }
+          onClick={() => void save(rows).catch(swallowReportedError)}
         >
           {t('common.saveChanges')}
         </Button>

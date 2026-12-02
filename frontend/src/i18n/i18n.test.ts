@@ -5,10 +5,9 @@ import { en } from './locales/en'
 import { zh } from './locales/zh'
 
 /**
- * The dictionaries are typed, so a missing key is already a compile error.
- * What a type cannot check is the shape *inside* a value: an interpolation the
- * translation forgot to carry over renders its braces as literal text, which
- * would ship unnoticed.
+ * A type checks the keys but not the shape *inside* a value: an interpolation
+ * the translation forgot to carry over renders its braces as literal text,
+ * which would ship unnoticed.
  */
 function flatten(source: Record<string, unknown>, prefix = ''): Record<string, string> {
   const out: Record<string, string> = {}
@@ -80,8 +79,8 @@ describe('locales', () => {
   })
 
   it('translates everything outside the allowlist', () => {
-    // A copy that is byte-for-byte identical to the source is either a term no
-    // Chinese page would translate or work that was skipped. Spelling those
+    // A copy byte-for-byte identical to the source is either a term left
+    // untranslated on purpose or a translation that was skipped. Spelling those
     // out beats a quota: the list is the decision, and adding to it is a
     // deliberate act rather than bumping a number.
     const identical = Object.keys(source)

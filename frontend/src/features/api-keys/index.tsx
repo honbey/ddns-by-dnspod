@@ -12,6 +12,7 @@ import {
   updateAPIKey,
 } from '@/features/api-keys/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
 import { type APIKey } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -144,9 +145,7 @@ export function APIKeys() {
             onBulkSetEnabled={(selected, enabled) =>
               selected
                 .filter((apiKey) => apiKey.enabled !== enabled)
-                // Toasted by the mutation's own onError; caught only so the
-                // rejection is not left unhandled.
-                .forEach((apiKey) => void toggle(apiKey).catch(() => {}))
+                .forEach((apiKey) => void toggle(apiKey).catch(swallowReportedError))
             }
             onBulkDelete={setRemoving}
           />
@@ -159,9 +158,7 @@ export function APIKeys() {
         apiKey={editing}
         saving={saving}
         onSubmit={async (input) => {
-          // Toasted by the global mutation handler with the server's wording;
-          // caught only so the rejection is not left unhandled.
-          await save({ id: editing?.id, input }).catch(() => {})
+          await save({ id: editing?.id, input }).catch(swallowReportedError)
         }}
       />
 
@@ -188,9 +185,7 @@ export function APIKeys() {
         }
         desc={t('apiKeys.deleteDescription')}
         confirmText={t('common.delete')}
-        // Toasted by the global mutation handler; caught only so the rejection
-        // is not left unhandled.
-        handleConfirm={() => void remove(removing ?? []).catch(() => {})}
+        handleConfirm={() => void remove(removing ?? []).catch(swallowReportedError)}
       />
     </>
   )

@@ -1,9 +1,7 @@
 import { useState } from 'react'
 import {
   type SortingState,
-  type Table,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   getFacetedRowModel,
   getFacetedUniqueValues,
@@ -23,18 +21,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Table as TableComponent,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import {
   DataTableBulkActions,
   DataTablePagination,
+  DataTableShell,
   DataTableToolbar,
 } from '@/components/data-table'
 import { useTranslation } from 'react-i18next'
@@ -65,50 +55,6 @@ type RecordsTableProps = {
   onBulkDelete: (records: DnsRecord[]) => void
 }
 
-/** A table shaped like the file browser's, so both read the same way. */
-export function TableShell({
-  table,
-  children,
-}: {
-  table: Table<DnsRecord>
-  children: React.ReactNode
-}) {
-  return (
-    <div className='overflow-hidden rounded-md border'>
-      <TableComponent>
-        <TableHeader>
-          {table.getHeaderGroups().map((headerGroup) => (
-            <TableRow key={headerGroup.id}>
-              {headerGroup.headers.map((header) => (
-                <TableHead
-                  key={header.id}
-                  colSpan={header.colSpan}
-                  aria-sort={
-                    header.column.getIsSorted() === 'asc'
-                      ? 'ascending'
-                      : header.column.getIsSorted() === 'desc'
-                        ? 'descending'
-                        : undefined
-                  }
-                  className={cn(
-                    header.column.columnDef.meta?.className,
-                    header.column.columnDef.meta?.thClassName
-                  )}
-                >
-                  {header.isPlaceholder
-                    ? null
-                    : flexRender(header.column.columnDef.header, header.getContext())}
-                </TableHead>
-              ))}
-            </TableRow>
-          ))}
-        </TableHeader>
-        <TableBody>{children}</TableBody>
-      </TableComponent>
-    </div>
-  )
-}
-
 const ALL_GROUPS = '0'
 
 export function RecordsTable({
@@ -135,8 +81,6 @@ export function RecordsTable({
   const table = useReactTable({
     data,
     columns,
-    // Keyed by the record id rather than the row index, so a refetch after a
-    // delete cannot leave the selection pointing at a different record.
     getRowId: (row) => String(row.record_id),
     state: { sorting, columnVisibility, globalFilter, rowSelection },
     enableRowSelection: true,
@@ -197,42 +141,12 @@ export function RecordsTable({
           </SelectContent>
         </Select>
       </DataTableToolbar>
-      <TableShell table={table}>
-        {loading ? (
-          Array.from({ length: 5 }).map((_, rowIndex) => (
-            <TableRow key={`skeleton-${rowIndex}`}>
-              {columns.map((_column, cellIndex) => (
-                <TableCell key={`skeleton-cell-${cellIndex}`}>
-                  <Skeleton className='h-5 w-full' />
-                </TableCell>
-              ))}
-            </TableRow>
-          ))
-        ) : table.getRowModel().rows.length ? (
-          table.getRowModel().rows.map((row) => (
-            <TableRow key={row.id} data-state={row.getIsSelected() && 'selected'}>
-              {row.getVisibleCells().map((cell) => (
-                <TableCell
-                  key={cell.id}
-                  className={cn(
-                    cell.column.columnDef.meta?.className,
-                    cell.column.columnDef.meta?.tdClassName
-                  )}
-                >
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                </TableCell>
-              ))}
-            </TableRow>
-          ))
-        ) : (
-          <TableRow>
-            <TableCell colSpan={columns.length} className='text-muted-foreground h-24 text-center'>
-              {data.length === 0 ? t('records.empty') : t('common.nothingMatches')}
-            </TableCell>
-          </TableRow>
-        )}
-      </TableShell>
-      <DataTablePagination table={table} className='mt-auto' />
+      <DataTableShell
+        table={table}
+        loading={loading}
+        empty={data.length === 0 ? t('records.empty') : t('common.nothingMatches')}
+        footer={<DataTablePagination table={table} className='mt-auto' />}
+      />
       <DataTableBulkActions table={table} entityName={t('entity.record')}>
         <Button
           variant='destructive'

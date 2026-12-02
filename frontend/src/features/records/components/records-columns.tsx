@@ -1,11 +1,11 @@
 import { type ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { MoreHorizontal, Pencil, Power, Trash2 } from 'lucide-react'
+import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { type DnsRecord } from '@/lib/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import { StatusBadge } from '@/components/data-table/status-badge'
+import { RowSwitch } from '@/components/data-table/row-switch'
+import { selectColumn } from '@/components/data-table/select-column'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,7 +17,7 @@ import { DataTableColumnHeader } from '@/components/data-table'
 
 export type RecordRowActions = {
   onEdit: (record: DnsRecord) => void
-  onToggle: (record: DnsRecord) => void
+  onToggle: (record: DnsRecord) => Promise<unknown>
   onDelete: (record: DnsRecord) => void
 }
 
@@ -31,31 +31,7 @@ export type RecordRowActions = {
 export function useRecordsColumns(actions: RecordRowActions): ColumnDef<DnsRecord>[] {
   const { t } = useTranslation()
   return [
-    {
-      id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          checked={
-            table.getIsAllPageRowsSelected() ||
-            (table.getIsSomePageRowsSelected() && 'indeterminate')
-          }
-          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-          aria-label={t('common.selectAll')}
-          className='translate-y-[2px]'
-        />
-      ),
-      cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label={t('common.selectRow')}
-          className='translate-y-[2px]'
-        />
-      ),
-      enableSorting: false,
-      enableHiding: false,
-      meta: { className: 'w-8' },
-    },
+    selectColumn<DnsRecord>(t),
     {
       id: 'sub_domain',
       accessorFn: (record) => record.sub_domain,
@@ -115,11 +91,20 @@ export function useRecordsColumns(actions: RecordRowActions): ColumnDef<DnsRecor
     {
       id: 'status',
       // The provider spells this ENABLE/DISABLE; the filter speaks on/off like
-      // every other table, and the badge translates the raw value.
+      // every other table, and the switch shows the same on/off state.
       accessorFn: (record) => (record.status === 'ENABLE' ? 'on' : 'off'),
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.status')} />,
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      cell: ({ row }) => (
+        <RowSwitch
+          checked={row.original.status === 'ENABLE'}
+          onToggle={() => actions.onToggle(row.original)}
+          label={`${row.original.status === 'ENABLE' ? t('ui.disable') : t('ui.enable')} ${
+            row.original.sub_domain
+          }`}
+        />
+      ),
+      enableSorting: false,
       meta: { className: 'w-24' },
     },
     {
@@ -136,10 +121,6 @@ export function useRecordsColumns(actions: RecordRowActions): ColumnDef<DnsRecor
             <DropdownMenuItem onClick={() => actions.onEdit(row.original)}>
               <Pencil />
               {t('common.edit')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => actions.onToggle(row.original)}>
-              <Power />
-              {row.original.status === 'ENABLE' ? t('ui.disable') : t('ui.enable')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant='destructive' onClick={() => actions.onDelete(row.original)}>

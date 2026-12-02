@@ -1,14 +1,7 @@
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type PaginationState,
-} from '@tanstack/react-table'
+import { getCoreRowModel, useReactTable, type PaginationState } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import { type IPFamily } from '@/features/history/api'
 import { type IPHistory } from '@/lib/types'
-import { cn } from '@/lib/utils'
-import { Skeleton } from '@/components/ui/skeleton'
 import {
   Select,
   SelectContent,
@@ -16,15 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { DataTablePagination } from '@/components/data-table'
+import { DataTablePagination, DataTableShell } from '@/components/data-table'
 import { IPHistoryImport } from './ip-history-import'
 import { useIPHistoryColumns } from './ip-history-columns'
 
@@ -67,8 +52,6 @@ export function IPHistoryTable({
   const table = useReactTable({
     data,
     columns,
-    // Keyed by the entry id rather than the row index, so a page change or a
-    // refetch does not change the identity of every row.
     getRowId: (row) => String(row.id),
     manualPagination: true,
     pageCount: Math.max(1, Math.ceil(total / pageSize)),
@@ -87,6 +70,7 @@ export function IPHistoryTable({
 
   return (
     <div className='flex flex-1 flex-col gap-4'>
+      {/* Server-side filter, so it sits outside the client-side toolbar. */}
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <Select
           value={family ?? ALL_FAMILIES}
@@ -105,69 +89,12 @@ export function IPHistoryTable({
         </Select>
         <IPHistoryImport />
       </div>
-      <div className='overflow-hidden rounded-md border'>
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead
-                    key={header.id}
-                    colSpan={header.colSpan}
-                    className={cn(
-                      header.column.columnDef.meta?.className,
-                      header.column.columnDef.meta?.thClassName
-                    )}
-                  >
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(header.column.columnDef.header, header.getContext())}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              Array.from({ length: 6 }).map((_, rowIndex) => (
-                <TableRow key={`skeleton-${rowIndex}`}>
-                  {columns.map((_column, cellIndex) => (
-                    <TableCell key={`skeleton-cell-${cellIndex}`}>
-                      <Skeleton className='h-5 w-full' />
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell
-                      key={cell.id}
-                      className={cn(
-                        cell.column.columnDef.meta?.className,
-                        cell.column.columnDef.meta?.tdClassName
-                      )}
-                    >
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={columns.length}
-                  className='text-muted-foreground h-24 text-center'
-                >
-                  {family ? t('common.nothingMatches') : t('history.ipEmpty')}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-      <DataTablePagination table={table} totalRows={total} className='mt-auto' />
+      <DataTableShell
+        table={table}
+        loading={loading}
+        empty={family ? t('common.nothingMatches') : t('history.ipEmpty')}
+        footer={<DataTablePagination table={table} totalRows={total} className='mt-auto' />}
+      />
     </div>
   )
 }

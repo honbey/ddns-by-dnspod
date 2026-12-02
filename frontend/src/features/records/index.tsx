@@ -16,6 +16,7 @@ import {
   updateRecord,
 } from '@/features/records/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
 import { fitsOneBatch, MAX_BATCH_ITEMS } from '@/lib/limits'
 import { type DnsRecord } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -104,7 +105,7 @@ export function Records() {
     },
   })
 
-  const { mutate: toggle } = useMutation({
+  const { mutateAsync: toggle } = useMutation({
     mutationFn: (record: DnsRecord) =>
       setRecordStatus(domain, record.record_id, record.status !== 'ENABLE', accountId),
     onSuccess: async (_result, record) => {
@@ -266,11 +267,7 @@ export function Records() {
         record={editing}
         saving={saving}
         onSubmit={async (input) => {
-          // The failure is already toasted by the global mutation handler, which
-          // has the server's own wording; swallowing it here only keeps the
-          // rejected promise from surfacing as a second, unhandled error. The
-          // dialog stays open either way - only onSuccess closes it.
-          await save(input).catch(() => {})
+          await save(input).catch(swallowReportedError)
         }}
       />
 
@@ -297,9 +294,7 @@ export function Records() {
         }
         desc={t('records.deleteDescription')}
         confirmText={t('common.delete')}
-        // Toasted by the global mutation handler; caught only so the rejection
-        // is not left unhandled.
-        handleConfirm={() => void removeSelected(removing ?? []).catch(() => {})}
+        handleConfirm={() => void removeSelected(removing ?? []).catch(swallowReportedError)}
       />
     </>
   )

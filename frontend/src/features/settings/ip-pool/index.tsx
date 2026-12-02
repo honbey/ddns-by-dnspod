@@ -4,6 +4,7 @@ import { Network } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
 import { type IPSource, type IPSourceInput } from '@/lib/types'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -128,7 +129,7 @@ export function SettingsIPPool() {
       onToggle: (source) => toggle(source),
       onDelete: (source) => setRemoving([source]),
       onTest: (source) => test(source),
-      onMove: (source, delta) => void move({ source, delta }).catch(() => {}),
+      onMove: (source, delta) => void move({ source, delta }).catch(swallowReportedError),
     }),
     [toggle, test, move]
   )
@@ -180,7 +181,7 @@ export function SettingsIPPool() {
           try {
             await save({ id: editing?.id, input })
           } catch {
-            // The global mutation handler already reported it; keep the dialog open.
+            // Keep the dialog open so what was typed can be retried.
           }
         }}
       />
@@ -199,7 +200,7 @@ export function SettingsIPPool() {
         }
         desc={t('ipPool.removeDescription')}
         confirmText={t('common.delete')}
-        handleConfirm={() => void remove(removing ?? []).catch(() => {})}
+        handleConfirm={() => void remove(removing ?? []).catch(swallowReportedError)}
       />
     </>
   )

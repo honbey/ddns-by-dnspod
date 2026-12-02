@@ -5,10 +5,7 @@
  * a network request for them would only add a failure mode to the first paint.
  * Move to i18next-http-backend if this grows past a handful of locales.
  *
- * Chinese is the source dictionary - the interface copy is written in it - and
- * every other locale is typed against its shape, so a missing or misspelled
- * key is a compile error rather than a string that falls back to its own name
- * at runtime.
+ * Chinese is the source dictionary; see `locales/zh.ts`.
  */
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'

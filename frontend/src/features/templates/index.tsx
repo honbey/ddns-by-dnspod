@@ -4,6 +4,7 @@ import { FileText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
 import { type NotifyTemplate } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -95,8 +96,7 @@ export function TemplatesPanel() {
           try {
             await save({ id: editing?.id, input })
           } catch {
-            // The global mutation handler has already reported the failure, and
-            // the dialog stays open with what was typed.
+            // Keep the dialog open so what was typed can be retried.
           }
         }}
       />
@@ -112,7 +112,7 @@ export function TemplatesPanel() {
         desc={t('templates.removeDescription')}
         confirmText={t('common.delete')}
         handleConfirm={() => {
-          if (removing) void remove(removing).catch(() => {})
+          if (removing) void remove(removing).catch(swallowReportedError)
         }}
       />
     </>

@@ -6,7 +6,6 @@ import { describeCron } from '@/lib/cron'
 import { formatDuration } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,12 +17,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { DataTableColumnHeader } from '@/components/data-table'
 import { LastRunCell } from '@/components/data-table/last-run-cell'
 import { RowSwitch } from '@/components/data-table/row-switch'
+import { selectColumn } from '@/components/data-table/select-column'
 import { hostLabel, primaryHost } from '../hosts'
 
 export type TaskRowActions = {
   onEdit: (task: DDNSTask) => void
   onRun: (task: DDNSTask) => void
-  /** Resolves when the change has landed, so the switch knows it can let go. */
   onToggle: (task: DDNSTask) => Promise<unknown>
   onDelete: (task: DDNSTask) => void
 }
@@ -34,31 +33,7 @@ export function useTasksColumns(
 ): ColumnDef<DDNSTask>[] {
   const { t } = useTranslation()
   return [
-    {
-      id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          checked={
-            table.getIsAllPageRowsSelected() ||
-            (table.getIsSomePageRowsSelected() && 'indeterminate')
-          }
-          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-          aria-label={t('common.selectAll')}
-          className='translate-y-[2px]'
-        />
-      ),
-      cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label={t('common.selectRow')}
-          className='translate-y-[2px]'
-        />
-      ),
-      enableSorting: false,
-      enableHiding: false,
-      meta: { className: 'w-8' },
-    },
+    selectColumn<DDNSTask>(t),
     {
       id: 'host',
       accessorFn: hostLabel,
@@ -171,14 +146,14 @@ export function useTasksColumns(
     },
     {
       id: 'enabled',
-      accessorFn: (task) => (task.enabled ? 'enabled' : 'paused'),
+      accessorFn: (task) => (task.enabled ? 'on' : 'off'),
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
       header: () => <div className='text-sm font-medium'>{t('ui.status')}</div>,
       cell: ({ row }) => (
         <RowSwitch
           checked={row.original.enabled}
           onToggle={() => actions.onToggle(row.original)}
-          label={t(row.original.enabled ? 'tasks.pause' : 'tasks.resume', {
+          label={t(row.original.enabled ? 'tasks.disable' : 'tasks.enable', {
             host: hostLabel(row.original),
           })}
         />

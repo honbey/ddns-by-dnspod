@@ -20,6 +20,12 @@ export function clearMissingAccountNotice(): void {
   removeStored(MISSING_ACCOUNT_NOTICE)
 }
 
+/**
+ * The client's global mutation handler has already toasted the error. Call
+ * sites use this to swallow the rejection without repeating that reason.
+ */
+export function swallowReportedError(_error?: unknown): void {}
+
 export function createQueryClient(onUnauthorized: () => void): QueryClient {
   return new QueryClient({
     defaultOptions: {

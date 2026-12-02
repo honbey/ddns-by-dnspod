@@ -5,9 +5,8 @@ import type { TFunction } from 'i18next'
  *
  * The backend stores what happened as one line of text (ddns/executor.go and
  * acme/manager.go) because the same line is also a notification body, where the
- * reader's language is not the console's. The phrases it generates itself are
- * fixed, so they are translated here; anything that comes from DNSPod or the
- * ACME server is a diagnostic detail and is shown as it arrived.
+ * reader's language is not the console's. The fixed phrases listed here are
+ * translated; other server wording is shown as it arrived.
  */
 export function describeRunMessage(t: TFunction, message?: string | null): string {
   const text = message?.trim() ?? ''

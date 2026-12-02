@@ -13,6 +13,7 @@ import {
   updateCertificate,
 } from '@/features/certificates/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
 import { mapBounded } from '@/lib/lists'
 import { acmeEnabled } from '@/lib/config'
 import { type Certificate } from '@/lib/types'
@@ -217,7 +218,7 @@ export function Certificates() {
                 .map((cert) => cert.id)
               // A selection of nothing but running certificates has nothing to
               // start; every request would answer with a conflict.
-              if (ids.length > 0) void issueMany(ids).catch(() => {})
+              if (ids.length > 0) void issueMany(ids).catch(swallowReportedError)
             }}
             onBulkDelete={setRemoving}
           />
@@ -234,9 +235,7 @@ export function Certificates() {
           try {
             await save({ id: editing?.id, input })
           } catch {
-            // Swallowed: the global mutation handler has already reported the
-            // failure with the server's own wording, and the dialog is left
-            // open so what was typed is still there to retry with.
+            // Keep the dialog open so what was typed can be retried.
           }
         }}
       />
@@ -255,9 +254,7 @@ export function Certificates() {
         }
         desc={t('certificates.removeDescription')}
         confirmText={t('common.delete')}
-        // Toasted by the global mutation handler; caught only so the rejection
-        // is not left unhandled.
-        handleConfirm={() => void remove(removing ?? []).catch(() => {})}
+        handleConfirm={() => void remove(removing ?? []).catch(swallowReportedError)}
       />
     </>
   )

@@ -68,12 +68,9 @@ export function statusLabel(t: TFunction, status: string): string {
 }
 
 /**
- * Maps a status onto a badge variant.
+ * Maps a status onto a badge variant, using statusLabel's spellings.
  *
- * Covers runs (OK/FAIL/SKIP/RUNNING), deliveries (SENT/FAIL/SKIPPED) and the
- * provider's enabled flag, which answers ENABLE for records but enable for
- * domains. One map, so the same state cannot be green on one page and grey on
- * the next.
+ * One map, so the same state cannot be green on one page and grey on the next.
  */
 export function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
   switch (status) {

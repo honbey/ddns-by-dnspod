@@ -13,6 +13,7 @@ import {
   updateChannel,
 } from '@/features/notifications/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
 import { mapBounded } from '@/lib/lists'
 import { type NotifyChannel } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -93,8 +94,8 @@ export function ChannelsPanel() {
       await mapBounded(ids, TEST_CONCURRENCY, async (id) => {
         try {
           await testAsync(id)
-        } catch {
-          // Reported per channel by the mutation's own onError.
+        } catch (error) {
+          swallowReportedError(error)
         } finally {
           setTestProgress((state) => (state ? { ...state, done: state.done + 1 } : state))
         }
@@ -151,9 +152,7 @@ export function ChannelsPanel() {
       onTest: (channel) =>
         void testAsync(channel.id)
           .then(() => invalidate())
-          .catch(() => {
-            // Reported by the mutation's own onError.
-          }),
+          .catch(swallowReportedError),
       onToggle: (channel) => toggle(channel),
       onDelete: (channel) => setRemoving([channel]),
     }),
@@ -210,9 +209,7 @@ export function ChannelsPanel() {
             onBulkSetEnabled={(selected, enabled) =>
               selected
                 .filter((channel) => channel.enabled !== enabled)
-                // Toasted by the mutation's own onError; caught only so the
-                // rejection is not left unhandled.
-                .forEach((channel) => void toggle(channel).catch(() => {}))
+                .forEach((channel) => void toggle(channel).catch(swallowReportedError))
             }
             onBulkDelete={setRemoving}
           />
@@ -228,9 +225,7 @@ export function ChannelsPanel() {
           try {
             await save({ id: editing?.id, input })
           } catch {
-            // Swallowed: the global mutation handler has already reported the
-            // failure, with the server's own wording, and the dialog is left
-            // open so what was typed is still there to retry with.
+            // Keep the dialog open so what was typed can be retried.
           }
         }}
       />
@@ -255,9 +250,7 @@ export function ChannelsPanel() {
             : t('notifications.stopMany')
         }
         confirmText={t('common.delete')}
-        // Toasted by the global mutation handler; caught only so the rejection
-        // is not left unhandled.
-        handleConfirm={() => void remove(removing ?? []).catch(() => {})}
+        handleConfirm={() => void remove(removing ?? []).catch(swallowReportedError)}
       />
     </>
   )

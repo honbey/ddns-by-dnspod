@@ -3,7 +3,6 @@ import {
   type ColumnDef,
   type SortingState,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
@@ -14,11 +13,8 @@ import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Send, Trash2 } from 'lucide
 import { useTranslation } from 'react-i18next'
 import { formatTime } from '@/lib/format'
 import { type IPSource } from '@/lib/types'
-import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Skeleton } from '@/components/ui/skeleton'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,17 +22,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { selectColumn } from '@/components/data-table/select-column'
 import {
   DataTableColumnHeader,
   DataTablePagination,
+  DataTableShell,
   DataTableToolbar,
 } from '@/components/data-table'
 import { RowSwitch } from '@/components/data-table/row-switch'
@@ -54,31 +44,7 @@ function useIPSourceColumns(actions: IPSourceRowActions, order: IPSource[]): Col
   const { t } = useTranslation()
   return useMemo(
     () => [
-      {
-        id: 'select',
-        header: ({ table }) => (
-          <Checkbox
-            checked={
-              table.getIsAllPageRowsSelected() ||
-              (table.getIsSomePageRowsSelected() && 'indeterminate')
-            }
-            onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-            aria-label={t('common.selectAll')}
-            className='translate-y-[2px]'
-          />
-        ),
-        cell: ({ row }) => (
-          <Checkbox
-            checked={row.getIsSelected()}
-            onCheckedChange={(value) => row.toggleSelected(!!value)}
-            aria-label={t('common.selectRow')}
-            className='translate-y-[2px]'
-          />
-        ),
-        enableSorting: false,
-        enableHiding: false,
-        meta: { className: 'w-8' },
-      },
+      selectColumn<IPSource>(t),
       {
         id: 'name',
         accessorFn: (source) => source.name,
@@ -164,7 +130,7 @@ function useIPSourceColumns(actions: IPSourceRowActions, order: IPSource[]): Col
           <RowSwitch
             checked={row.original.enabled}
             onToggle={() => actions.onToggle(row.original)}
-            label={t('ipPool.statusLabel')}
+            label={t('ipPool.enabledLabel')}
           />
         ),
         meta: { className: 'w-20' },
@@ -318,56 +284,12 @@ export function IPSourceTable({ data, loading, actions, onBulkDelete }: IPSource
           </Button>
         ) : undefined}
       </DataTableToolbar>
-      <div className='overflow-hidden rounded-md border'>
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead key={header.id} className={header.column.columnDef.meta?.className}>
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(header.column.columnDef.header, header.getContext())}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              Array.from({ length: 3 }).map((_, i) => (
-                <TableRow key={`skeleton-${i}`}>
-                  {columns.map((_, j) => (
-                    <TableCell key={j}>
-                      <Skeleton className='h-5 w-full' />
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={columns.length}
-                  className='text-muted-foreground h-24 text-center'
-                >
-                  {data.length === 0 ? t('ipPool.empty') : t('common.nothingMatches')}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-      <DataTablePagination table={table} className={cn('mt-auto')} />
+      <DataTableShell
+        table={table}
+        loading={loading}
+        empty={data.length === 0 ? t('ipPool.empty') : t('common.nothingMatches')}
+        footer={<DataTablePagination table={table} className='mt-auto' />}
+      />
     </div>
   )
 }

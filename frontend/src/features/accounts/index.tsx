@@ -154,9 +154,7 @@ export function Accounts() {
           try {
             await save({ id: editing?.id, input })
           } catch {
-            // Swallowed: the global mutation handler has already reported the
-            // failure, with the server's own wording, and the dialog is left
-            // open so what was typed is still there to retry with.
+            // Keep the dialog open so what was typed can be retried.
           }
         }}
       />

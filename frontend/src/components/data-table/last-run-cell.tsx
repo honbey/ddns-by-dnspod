@@ -1,8 +1,7 @@
 import { useTranslation } from 'react-i18next'
-import { Loader2 } from 'lucide-react'
-import { formatTime, statusLabel, statusVariant } from '@/lib/format'
+import { formatTime } from '@/lib/format'
 import { describeRunMessage } from '@/lib/describe-run-message'
-import { Badge } from '@/components/ui/badge'
+import { StatusBadge } from '@/components/data-table/status-badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 type LastRunCellProps = {
@@ -13,10 +12,7 @@ type LastRunCellProps = {
   at?: string | null
   /** The status of that run; empty means there is none yet. */
   status: string
-  /**
-   * What the run answered, behind the badge: a failure explains itself there
-   * rather than taking a third line in every row of the list.
-   */
+  /** Shown in the badge's tooltip on hover. */
   message?: string
   /** Consecutive failures, shown beside the badge when there are any. */
   failCount?: number
@@ -31,14 +27,8 @@ type LastRunCellProps = {
  */
 export function LastRunCell({ at, status, message, failCount = 0 }: LastRunCellProps) {
   const { t } = useTranslation()
-  const label = statusLabel(t, status)
   const detail = describeRunMessage(t, message)
-  const badge = (
-    <Badge variant={statusVariant(status)}>
-      {status === 'RUNNING' ? <Loader2 aria-hidden='true' className='size-3 animate-spin' /> : null}
-      {label}
-    </Badge>
-  )
+  const badge = <StatusBadge status={status} loading={status === 'RUNNING'} />
   return (
     <div className='min-w-0 space-y-0.5'>
       <div className='truncate text-sm' title={at ? formatTime(at) : undefined}>

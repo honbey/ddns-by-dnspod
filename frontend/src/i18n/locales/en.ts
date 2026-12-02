@@ -1,9 +1,5 @@
 /**
- * English translation of the source dictionary (`zh.ts`).
- *
- * The shape is enforced by the type of `zh`, so a key added there and not here
- * is a compile error, not a fallback at runtime. Interpolations keep the
- * `{name}` spelling the source uses.
+ * English translation of the source dictionary. `typeof zh` enforces its keys.
  */
 import type { zh } from './zh'
 
@@ -62,8 +58,6 @@ export const en: typeof zh = {
     openMenu: 'Open menu',
     done: 'Done',
     run: 'Run',
-    pause: 'Pause',
-    resume: 'Resume',
     reset: 'Reset',
     close: 'Close',
     retry: 'Retry',
@@ -229,11 +223,10 @@ export const en: typeof zh = {
     removeMany: 'Delete {count} tasks?',
     removeDescription:
       'The record keeps its current value and will no longer be updated automatically.',
-    pause: 'Pause {host}',
-    resume: 'Resume {host}',
-    paused: 'Paused',
-    pausedFor: '{host} paused',
-    resumedFor: '{host} resumed',
+    disable: 'Disable {host}',
+    enable: 'Enable {host}',
+    disabledFor: '{host} disabled',
+    enabledFor: '{host} enabled',
     empty: "No tasks yet. Add one to keep a DNS record updated with this host's public address.",
     editTitle: 'Edit task',
     accountPlaceholder: 'Which account to use',
@@ -353,8 +346,8 @@ export const en: typeof zh = {
     pathText: 'Plain text',
     commentLabel: 'Comment',
     commentPlaceholder: 'Optional',
-    statusLabel: 'Enabled',
-    statusHint: 'A disabled source is shown but never probed.',
+    enabledLabel: 'Enabled',
+    enabledHint: 'A disabled source is shown but never probed.',
     switchedOn: 'Source enabled.',
     switchedOff: 'Source disabled.',
     saved: 'IP source saved.',
@@ -391,7 +384,8 @@ export const en: typeof zh = {
     eventLabel: 'Event',
     bodyLabel: 'Body',
     bodyRequired: 'The body cannot be empty.',
-    bodyHint: 'Go template syntax; the fields are the same as the task notification template.',
+    bodyHint:
+      'Go template syntax; the fields are those of the notification message for the chosen event.',
     empty: 'No message templates yet.',
     saved: 'Template saved.',
     saveFailed: 'Could not save the template.',
@@ -603,8 +597,8 @@ export const en: typeof zh = {
     superseded: 'The previous run was still in flight; this one was skipped.',
     recordUpdateFailed: 'The record could not be updated.',
     noMatchingRecord: 'No matching record was found; check the domain, host and line.',
-    certIssuing: 'Issuing',
-    certTimedOut: 'Issuance timed out before it could start.',
+    certIssuing: 'Requesting',
+    certTimedOut: 'The request timed out before it could start.',
     credentialsUnreadable: "The account's DNSPod credentials could not be read.",
     accountKeyFailed: 'The ACME account key could not be prepared.',
     domainsUnreadable: 'The domains of this account could not be listed.',

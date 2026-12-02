@@ -223,8 +223,8 @@ export function IPSourceDialog({
                 render={({ field }) => (
                   <FormItem className='flex items-center justify-between rounded-md border p-3'>
                     <div>
-                      <FormLabel>{t('ipPool.statusLabel')}</FormLabel>
-                      <p className='text-xs text-muted-foreground'>{t('ipPool.statusHint')}</p>
+                      <FormLabel>{t('ipPool.enabledLabel')}</FormLabel>
+                      <p className='text-xs text-muted-foreground'>{t('ipPool.enabledHint')}</p>
                     </div>
                     <FormControl>
                       <Switch checked={field.value} onCheckedChange={field.onChange} />

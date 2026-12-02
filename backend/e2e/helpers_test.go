@@ -24,14 +24,21 @@ type api struct {
 }
 
 func (a *api) do(method, path string, headers map[string]string) (int, []byte) {
+	return a.doBody(method, path, headers, nil)
+}
+
+func (a *api) doBody(method, path string, headers map[string]string, body []byte) (int, []byte) {
 	a.t.Helper()
 
-	req, err := http.NewRequest(method, a.base+path, nil)
+	req, err := http.NewRequest(method, a.base+path, bytes.NewReader(body))
 	if err != nil {
 		a.t.Fatalf("build %s %s: %v", method, path, err)
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
+	}
+	if body != nil && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := a.hc.Do(req)
 	if err != nil {
@@ -99,6 +106,40 @@ func waitHealthy(base, logPath string, timeout time.Duration) error {
 type serverOptions struct {
 	// With auth off the server impersonates disabled_sub.
 	auth bool
+	// api enables the public /api/v1 key-based routes.
+	api bool
+	// issuer and clientID let a test point verification at a local provider.
+	issuer   string
+	clientID string
+	// rejectBudget lowers the per-minute failed-auth budget for a test.
+	rejectBudget int
+}
+
+func issuerFor(opts serverOptions) string {
+	if opts.issuer != "" {
+		return opts.issuer
+	}
+	if opts.auth {
+		return "https://idp.invalid"
+	}
+	return ""
+}
+
+func clientIDFor(opts serverOptions) string {
+	if opts.clientID != "" {
+		return opts.clientID
+	}
+	if opts.auth {
+		return "e2e"
+	}
+	return ""
+}
+
+func rejectBudgetFor(opts serverOptions) int {
+	if opts.rejectBudget > 0 {
+		return opts.rejectBudget
+	}
+	return 30
 }
 
 type server struct {
@@ -131,6 +172,7 @@ func startServer(t *testing.T, opts serverOptions) *server {
 		addr := freeAddr(t)
 		cfg := fmt.Sprintf(`server:
   listen: %s
+  reject_budget_per_minute: %d
 database:
   path: %s
 crypto:
@@ -140,18 +182,20 @@ scheduler:
 acme:
   enabled: false
 api:
-  enabled: false
+  enabled: %t
 oidc:
   disabled: %t
   issuer: %q
   client_id: %q
   timeout_ms: 1000
 `, addr,
+			rejectBudgetFor(opts),
 			filepath.Join(work, "ddns.db"),
 			filepath.Join(work, "secret.key"),
+			opts.api,
 			!opts.auth,
-			map[bool]string{true: "https://idp.invalid", false: ""}[opts.auth],
-			map[bool]string{true: "e2e", false: ""}[opts.auth],
+			issuerFor(opts),
+			clientIDFor(opts),
 		)
 		if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 			t.Fatalf("write config: %v", err)

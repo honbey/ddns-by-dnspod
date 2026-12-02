@@ -39,15 +39,15 @@ type rejectCounter struct {
 	lastProbe time.Time
 }
 
-// opaqueProbeInterval is how often a source over its rejection budget may still
-// spend one token verification. It keeps a valid opaque token from being locked
-// out while bounding the work an invalid flood can cause.
-const opaqueProbeInterval = 5 * time.Second
+// budgetProbeInterval is how often a source over its rejection budget may still
+// spend one credential check. It keeps a valid credential from being locked out
+// while bounding the work an invalid flood can cause.
+const budgetProbeInterval = 5 * time.Second
 
-// allowOpaqueAttempt reports whether an opaque token may be verified even when
-// its source is over budget. It grants one probe per interval; a known-good
-// token is handled before this and does not consume a probe.
-func allowOpaqueAttempt(ip string) bool {
+// allowBudgetedAttempt reports whether a credential may be checked even when
+// its source is over budget. It grants one probe per interval; a credential
+// already known to be good is handled before this and does not consume a probe.
+func allowBudgetedAttempt(ip string) bool {
 	rejectMu.Lock()
 	defer rejectMu.Unlock()
 
@@ -56,7 +56,7 @@ func allowOpaqueAttempt(ip string) bool {
 	if w == nil || now.Sub(w.start) > rejectWindow || w.count <= rejectBudgetPerMinute {
 		return true
 	}
-	if !w.lastProbe.IsZero() && now.Sub(w.lastProbe) < opaqueProbeInterval {
+	if !w.lastProbe.IsZero() && now.Sub(w.lastProbe) < budgetProbeInterval {
 		return false
 	}
 	w.lastProbe = now
@@ -121,12 +121,10 @@ func recordReject(ip string) {
 	w.count++
 }
 
-// writeTooManyAttempts answers a source past its budget. Deliberately not
-// WriteError: the body carries no request id, so a flood cannot correlate its
-// own answers, and the per-failure detail is not amplified.
+// writeTooManyAttempts answers a source past its budget. The body carries no
+// request id, so a flood cannot correlate its own answers, and the
+// per-failure detail is not amplified.
 func writeTooManyAttempts(c *gin.Context) {
 	metrics.IncAuthRejection("rate_limited")
-	c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-		"error": "too many failed authentication attempts",
-	})
+	WriteErrorWithoutRequestID(c, http.StatusTooManyRequests, "too many failed authentication attempts")
 }

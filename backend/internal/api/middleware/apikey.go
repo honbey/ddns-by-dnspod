@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"ddns-by-dnspod/internal/metrics"
 	"ddns-by-dnspod/internal/model"
 )
 
@@ -58,28 +60,56 @@ func DisplayPrefix(plaintext string) string {
 	return plaintext[:keyDisplayPrefixLen]
 }
 
+// rejectAPIKey spends one unit of the caller's rejection budget and answers
+// within it like any other bad credential. Past it, the answer changes to 429
+// and skips the request id, so a flood gets nothing to correlate its attempts.
+func rejectAPIKey(c *gin.Context, source, reason, metric string) {
+	recordReject(source)
+	metrics.IncAuthRejection(metric)
+	if overRejectBudget(source) {
+		writeTooManyAttempts(c)
+		return
+	}
+	slog.Warn("rejected an API key", "rid", RequestIDFrom(c), "reason", reason)
+	unauthorized(c, reason)
+}
+
 // APIKeyAuth authenticates a request against the api_keys table.
 //
 // It authenticates the public API under /api/v1, which is meant for the CLI
 // and scripts: those calls do not carry the browser's Bearer token. Source IPs
 // are deliberately not checked, the whole point is that these calls come from
-// the internet.
+// the internet - but a source that keeps guessing keys is spent before it can
+// turn a hash lookup into a cheap DoS.
 func APIKeyAuth(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		source := SourceIP(c)
+		// The precheck runs before the credential is seen: a source past its
+		// budget only gets the budgeted probes. The price is deliberate - a
+		// valid key behind the same NAT as a flooding source shares that
+		// address's probes, because telling the two apart would itself cost
+		// the hash lookup the budget exists to bound.
+		if overRejectBudget(source) && !allowBudgetedAttempt(source) {
+			writeTooManyAttempts(c)
+			return
+		}
+
 		plaintext, err := KeyFromRequest(c)
 		if err != nil {
-			unauthorized(c, "missing API key")
+			rejectAPIKey(c, source, "missing API key", "missing")
 			return
 		}
 
 		var key model.APIKey
 		err = db.Where("key_hash = ?", HashAPIKey(plaintext)).First(&key).Error
 		if err != nil {
-			unauthorized(c, "invalid API key")
+			rejectAPIKey(c, source, "invalid API key", "invalid")
 			return
 		}
 		if !key.Enabled {
-			unauthorized(c, "API key is disabled")
+			// A disabled key in active use is its own signal - it smells of a
+			// credential someone already threw away - so it is counted apart.
+			rejectAPIKey(c, source, "API key is disabled", "disabled")
 			return
 		}
 

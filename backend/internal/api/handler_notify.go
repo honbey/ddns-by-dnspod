@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -13,6 +14,17 @@ import (
 	"ddns-by-dnspod/internal/notifier"
 	"ddns-by-dnspod/internal/notify"
 )
+
+// notifyBindingsError keeps a storage failure out of the response body while
+// still returning the caller's own validation errors verbatim.
+func notifyBindingsError(c *gin.Context, err error) {
+	if errors.Is(err, notify.ErrResolveFailed) {
+		slog.Error("could not resolve notification bindings", "error", err)
+		badRequest(c, "notification bindings could not be resolved")
+		return
+	}
+	badRequest(c, err.Error())
+}
 
 // channelInput is the payload for creating or updating a channel. Config
 // carries only the transport settings of its type.
@@ -284,7 +296,7 @@ func (s *Server) saveNotifyDefaults(c *gin.Context) {
 	}
 	refs, err := notify.ResolveDefaults(s.store.DB(), input.Notifications)
 	if err != nil {
-		badRequest(c, err.Error())
+		notifyBindingsError(c, err)
 		return
 	}
 	if err := notify.SaveDefaults(s.store.DB(), refs); err != nil {

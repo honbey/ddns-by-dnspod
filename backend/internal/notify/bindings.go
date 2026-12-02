@@ -17,6 +17,10 @@ import (
 	"ddns-by-dnspod/internal/notifier"
 )
 
+// ErrResolveFailed marks a storage failure while resolving bindings. Callers
+// keep the detail in logs and answer with a generic message instead.
+var ErrResolveFailed = errors.New("notification bindings could not be resolved")
+
 // MaxBindings caps how many channels one owner may address. Several are normal
 // (a phone and a chat room); twenty is already more than anyone reads.
 const MaxBindings = 20
@@ -100,12 +104,12 @@ func resolve(db *gorm.DB, event string, requireEvent bool, inputs []BindingInput
 
 	var channels []model.NotifyChannel
 	if err := db.Where("id IN ?", channelIDs).Find(&channels).Error; err != nil {
-		return nil, fmt.Errorf("read notification channels: %w", err)
+		return nil, fmt.Errorf("%w: read notification channels: %w", ErrResolveFailed, err)
 	}
 	var templates []model.NotifyTemplate
 	if len(templateIDs) > 0 {
 		if err := db.Where("id IN ?", templateIDs).Find(&templates).Error; err != nil {
-			return nil, fmt.Errorf("read notification templates: %w", err)
+			return nil, fmt.Errorf("%w: read notification templates: %w", ErrResolveFailed, err)
 		}
 	}
 

@@ -125,6 +125,7 @@ func New(cfg *config.Config) (*Store, error) {
 	// Color codes are for interactive terminals only; journald or docker logs
 	// would otherwise capture raw ANSI escapes into the log files.
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
+		TranslateError: true,
 		Logger: logger.New(
 			log.New(os.Stdout, "\r\n", log.LstdFlags),
 			logger.Config{

@@ -96,8 +96,10 @@ func ObserveRequest(method, route string, status int, elapsed time.Duration) {
 func IncInFlight() { requestsInFlight.Inc() }
 func DecInFlight() { requestsInFlight.Dec() }
 
-// IncAuthRejection counts a refused token by reason: "invalid" for one that
-// did not verify, "rate_limited" for a source that spent its budget.
+// IncAuthRejection counts a refused token by reason: "missing" for a call
+// without a credential, "invalid" for one that did not verify, "disabled" for
+// a key that is known but switched off, and "rate_limited" for a source that
+// spent its budget.
 func IncAuthRejection(reason string) {
 	authRejections.WithLabelValues(reason).Inc()
 }

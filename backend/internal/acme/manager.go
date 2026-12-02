@@ -321,6 +321,16 @@ func (m *Manager) AdoptLegacyAutoRenew() error {
 
 // run performs one issuance and records what came of it.
 func (m *Manager) run(cert *model.Certificate) {
+	// The row is read again rather than trusting the caller's snapshot: a
+	// deletion that commits between Start and this read would otherwise leave
+	// the run signing for, and writing status into, a certificate that is gone.
+	var fresh model.Certificate
+	if err := m.store.DB().First(&fresh, cert.ID).Error; err != nil {
+		slog.Info("certificate row is gone, aborting the issuance",
+			"certificate", cert.ID, "name", cert.Name, "error", err)
+		return
+	}
+	cert = &fresh
 	names := cert.Domains.Strings()
 	if len(names) == 0 {
 		slog.Error("certificate has an unusable domain list", "certificate", cert.ID, "name", cert.Name)
@@ -505,6 +515,14 @@ func (m *Manager) tryStart(id uint) bool {
 	}
 	m.running[id] = struct{}{}
 	return true
+}
+
+// Running reports whether an issuance is in flight for a certificate.
+func (m *Manager) Running(id uint) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.running[id]
+	return ok
 }
 
 // finish releases the in-flight mark of a certificate.

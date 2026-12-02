@@ -7,12 +7,21 @@
 package e2e
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"math/big"
 	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestProbesAndEmbeddedSPA(t *testing.T) {
@@ -170,5 +179,149 @@ func TestHealthcheckCommand(t *testing.T) {
 	out, err := down.CombinedOutput()
 	if err == nil {
 		t.Fatalf("healthcheck against %s must fail, output:\n%s", dead, out)
+	}
+}
+
+// localIssuer is a one-key OIDC provider, so a Bearer success path can be
+// exercised without a real identity provider.
+type localIssuer struct {
+	server   *httptest.Server
+	key      *rsa.PrivateKey
+	clientID string
+	kid      string
+}
+
+func newLocalIssuer(t *testing.T) *localIssuer {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate signing key: %v", err)
+	}
+	i := &localIssuer{key: key, clientID: "e2e", kid: "e2e-key"}
+	mux := http.NewServeMux()
+	i.server = httptest.NewServer(mux)
+	t.Cleanup(i.server.Close)
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":            i.server.URL,
+			"jwks_uri":          i.server.URL + "/jwks",
+			"userinfo_endpoint": i.server.URL + "/userinfo",
+		})
+	})
+	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
+		e := big.NewInt(int64(i.key.PublicKey.E)).Bytes()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"keys": []map[string]string{{
+				"kty": "RSA",
+				"kid": i.kid,
+				"n":   base64.RawURLEncoding.EncodeToString(i.key.PublicKey.N.Bytes()),
+				"e":   base64.RawURLEncoding.EncodeToString(e),
+			}},
+		})
+	})
+	return i
+}
+
+func (i *localIssuer) token(t *testing.T) string {
+	t.Helper()
+	claims := jwt.MapClaims{
+		"iss":                i.server.URL,
+		"aud":                i.clientID,
+		"sub":                "e2e-user",
+		"preferred_username": "e2e",
+		"groups":             []string{"admins"},
+		"exp":                time.Now().Add(time.Hour).Unix(),
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	token.Header["kid"] = i.kid
+	signed, err := token.SignedString(i.key)
+	if err != nil {
+		t.Fatalf("sign token: %v", err)
+	}
+	return signed
+}
+
+// A valid access token must open the normal /api routes, not just be refused
+// less loudly than a bad one.
+func TestBearerSuccessPath(t *testing.T) {
+	issuer := newLocalIssuer(t)
+	srv := startServer(t, serverOptions{
+		auth:     true,
+		issuer:   issuer.server.URL,
+		clientID: issuer.clientID,
+	})
+	a := &api{t: t, base: srv.base, hc: &http.Client{Timeout: 15 * time.Second}}
+
+	code, raw := a.do(http.MethodGet, "/api/accounts", map[string]string{
+		"Authorization": "Bearer " + issuer.token(t),
+	})
+	if code != http.StatusOK {
+		t.Fatalf("valid Bearer token = %d, want 200 (%s)", code, raw)
+	}
+}
+
+// API keys are the other real auth path: mint one through the UI API, then use
+// it on the public API under /api/v1.
+func TestAPIKeyFlow(t *testing.T) {
+	srv := startServer(t, serverOptions{api: true})
+	a := &api{t: t, base: srv.base, hc: &http.Client{Timeout: 15 * time.Second}}
+
+	accountBody := []byte(`{"name":"e2e","secret_id":"id","secret_key":"secret","is_default":true}`)
+	code, raw := a.doBody(http.MethodPost, "/api/accounts", nil, accountBody)
+	if code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("create account = %d, want 201 (%s)", code, raw)
+	}
+	var account struct {
+		ID uint `json:"id"`
+	}
+	decodeEnvelope(t, raw, &account)
+	if account.ID == 0 {
+		t.Fatalf("created account has no id: %s", raw)
+	}
+
+	keyBody := []byte(fmt.Sprintf(`{"name":"e2e","domain":"*","account_id":%d}`, account.ID))
+	code, raw = a.doBody(http.MethodPost, "/api/keys", nil, keyBody)
+	if code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("create key = %d, want 201 (%s)", code, raw)
+	}
+	var created struct {
+		Key string `json:"key"`
+	}
+	decodeEnvelope(t, raw, &created)
+	if created.Key == "" {
+		t.Fatalf("created key has no plaintext: %s", raw)
+	}
+
+	code, raw = a.do(http.MethodGet, "/api/v1/domains/example.com/records", map[string]string{
+		"X-Api-Key": created.Key,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("API key was not accepted: status %d (%s)", code, raw)
+	}
+}
+
+// A guessed key costs a hash lookup. Past the same per-source budget the Bearer
+// path uses, the answer must be 429 before that lookup happens.
+func TestAPIKeyRejectBudget(t *testing.T) {
+	srv := startServer(t, serverOptions{api: true, rejectBudget: 2})
+	a := &api{t: t, base: srv.base, hc: &http.Client{Timeout: 15 * time.Second}}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		code, raw := a.do(http.MethodGet, "/api/v1/domains/example.com/records", map[string]string{
+			"X-Api-Key": "ddp_not-a-real-key",
+		})
+		if code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: want 401 inside the budget, got %d (%s)", attempt, code, raw)
+		}
+	}
+
+	code, raw := a.do(http.MethodGet, "/api/v1/domains/example.com/records", map[string]string{
+		"X-Api-Key": "ddp_not-a-real-key",
+	})
+	if code != http.StatusTooManyRequests {
+		t.Fatalf("want 429 past the budget, got %d (%s)", code, raw)
+	}
+	if strings.Contains(string(raw), "request_id") {
+		t.Fatalf("the 429 must not carry a request id: %s", raw)
 	}
 }

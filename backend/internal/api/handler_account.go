@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -15,15 +14,9 @@ import (
 )
 
 // isUniqueViolation reports whether an error is a unique index rejecting a
-// duplicate.
-//
-// Matched on the driver's wording rather than gorm.ErrDuplicatedKey: the store
-// does not turn on TranslateError, so the code never reaches GORM as a sentinel.
-// Turning that setting on is a store-wide decision, and until it is made this is
-// the only signal available - the coupling it leaves is why the check lives here
-// rather than being spread over the call sites.
+// duplicate. GORM translates driver errors into sentinels for the store.
 func isUniqueViolation(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+	return errors.Is(err, gorm.ErrDuplicatedKey)
 }
 
 // accountInput is the payload for creating or updating an account.

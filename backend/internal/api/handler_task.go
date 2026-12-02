@@ -461,7 +461,7 @@ func (s *Server) createTask(c *gin.Context) {
 	}
 	bindings, err := notify.Resolve(s.store.DB(), model.NotifyOwnerTask, input.Notifications)
 	if err != nil {
-		badRequest(c, err.Error())
+		notifyBindingsError(c, err)
 		return
 	}
 	task.Notifications = bindings
@@ -576,7 +576,7 @@ func (s *Server) updateTask(c *gin.Context) {
 		var err error
 		bindings, err = notify.Resolve(s.store.DB(), model.NotifyOwnerTask, input.Notifications)
 		if err != nil {
-			badRequest(c, err.Error())
+			notifyBindingsError(c, err)
 			return
 		}
 	}

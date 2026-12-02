@@ -219,7 +219,7 @@ func (s *Server) createCertificate(c *gin.Context) {
 	}
 	bindings, err := notify.Resolve(s.store.DB(), model.NotifyOwnerCertificate, input.Notifications)
 	if err != nil {
-		badRequest(c, err.Error())
+		notifyBindingsError(c, err)
 		return
 	}
 
@@ -374,7 +374,7 @@ func (s *Server) updateCertificate(c *gin.Context) {
 		var err error
 		bindings, err = notify.Resolve(s.store.DB(), model.NotifyOwnerCertificate, input.Notifications)
 		if err != nil {
-			badRequest(c, err.Error())
+			notifyBindingsError(c, err)
 			return
 		}
 		updates["notifications"] = bindings
@@ -415,6 +415,10 @@ func (s *Server) updateCertificate(c *gin.Context) {
 func (s *Server) deleteCertificate(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
+		return
+	}
+	if s.acme != nil && s.acme.Running(id) {
+		fail(c, http.StatusConflict, "a certificate being issued cannot be deleted")
 		return
 	}
 	var deleted bool

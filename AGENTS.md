@@ -54,7 +54,22 @@ make version
   （CI 校验漂移）；`contract_test.go` 双向比对路由表并校验响应
 - **DDNS 执行**：按 `(账号, 域名, 地址族)` 分组，整组共享一次 IP 探测与记录列表，组内串行；
   以 DNSPod 真实记录为准，同主机同类型同线路只取第一条；探测源逐个尝试；失败只在首次写历史，
-  SKIP 不写历史；通知按任务聚合（`buildRunMessage`，一个任务一条消息），整组结束统一发
+  SKIP 不写历史；通知按任务聚合（`buildRunMessage`，一个任务一条消息），整组结束统一发，
+  同一任务的多渠道并行发送
+- **IP 源与默认池**：`ip_pool` 表是首选来源，按 `position` 排序（`POST /settings/ip-pool/reorder`
+  一次重排）；某族没有启用的行时回落到 `ipdetect.defaults_file`（YAML，仓库根目录的
+  `ip-pool-defaults.yml` 就是这份列表，直接编辑；镜像内置同路径），数据库永远优先于文件。每次真实探测
+  回写 `last_success_at`/`last_error`/`fail_count`（默认池没有行，不记录）；`POST
+  /settings/ip-pool/{id}/test` 手工探测一次并同样计入健康状态。有默认池覆盖某族时，
+  「停用/删除最后一个源」的守卫放行
+- **通知路由**：任务/证书自己的绑定（owner 行上的 JSON 列）优先；没有绑定的走
+  `settings` 表键 `notify.defaults`（默认绑定，模板可为 0 = 内置消息，事件在发送时判定）。
+  每次发送尝试写 `notification_log`（SENT/FAIL/SKIPPED，渠道名做快照），与 history 同保留期；
+  渠道的最近一次手工测试结果也存在行上（`last_test_at/last_test_status/last_test_error`）。
+  `notify.Usage` 同时统计默认绑定，删渠道/模板（以及改模板事件）的 409 检查因此也覆盖它；
+  两条发送路径共用 `notify.Deliver`（并发上限 4），DDNS 路径传入 30s 预算，超预算未发出的
+  渠道写 SKIPPED 投递记录。**待办**：binding 仍是 JSON 列，反向查询
+  靠全表扫描，计划迁回独立表（本次未做）
 - **两套历史**：`ddns_history` 按任务；`public_ip_history` 按主机（一行一个地址与其生效时刻，
   持续时间写在被替换的那一行，仍在用的地址没有持续时间）
 - **数据模型**：`DDNSTask` 声明 `Account` 关联，故 `account_id` 有外键；`Certificate` 不声明。
@@ -71,6 +86,7 @@ make version
 - **缓存**：`dnspod/cache.go` 泛型 TTL 缓存规避 429；`clientCache` 按账号复用，账号增删改时 `remove()`
 - **配置**：默认值 -> YAML(`-c`) -> 环境变量（`DDNS_` + 大写路径）。每个 key 都要 `SetDefault`；
   公网地址来源不在配置里（`ip_pool` 表，`Settings -> IP pool` 维护），只有
+  `ipdetect.defaults_file` 指向的兜底 YAML 例外（文件缺失不算错，格式错误拒绝启动）；
   `notifier.allow_private` 能用环境变量传列表；`DDNS_CRYPTO_KEY` 优先于 `crypto.key_file`；
   `Validate()` 只告警
 - **前端运行时配置**：SPA 的 `/config.json` 由服务端用 `oidc.*` + `frontend.*` + `acme.enabled`

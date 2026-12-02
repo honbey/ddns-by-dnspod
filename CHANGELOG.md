@@ -9,6 +9,18 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
 
 ### 新增
 
+- 通知默认路由：`settings` 表键 `notify.defaults` 保存默认绑定，没有单独配置通知的任务或证书，
+  变更与失败都发到这里；默认绑定的模板可留空（发送内置消息），事件在发送时判定。
+- 投递记录：新表 `notification_log` 记录每次发送尝试（SENT / FAIL / SKIPPED，渠道名做快照并
+  保留失败原因），保留期与历史一致；通知页新增「投递记录」标签。渠道的最近一次手工测试结果
+  也写入行上（`last_test_at` / `last_test_status` / `last_test_error`）。
+- 通知并行发送：同一任务或证书的多个渠道并发发送，一个慢渠道不再耗尽整轮的发送预算。
+- IP 源健康状态：`ip_pool` 新增 `position`、`timeout_sec`、`last_success_at`、`last_error`、
+  `fail_count`。列表显示探测状态，来源可上下移动（`POST /settings/ip-pool/reorder`），也可
+  单独测试一次（`POST /settings/ip-pool/{id}/test`，同样计入健康状态）。
+- IP 默认池：`ipdetect.defaults_file` 指向一份 YAML，某地址族在数据库里没有启用的来源时回落到
+  它，数据库始终优先。仓库根目录的 `ip-pool-defaults.yml` 就是这份列表，直接编辑即可（镜像内置
+  同路径，无需复制）。有默认池覆盖某族时，允许清空该族的所有来源。
 - 设置区：侧栏第三组改为可展开的「设置」二级菜单，含「通知」与「IP 地址池」；
   设置页改为普通页面布局，个人偏好仍留在 `/me`。侧栏分组分割线与菜单高亮等宽。
 - 通知模板：`notify_templates` 保存消息正文（Go template），按 DDNS / 证书事件区分；

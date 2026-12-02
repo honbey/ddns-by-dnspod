@@ -12,6 +12,8 @@
 | 变更历史 | 记录每次 IP 变更，统计旧 IP 的实际存活时长并可视化 |
 | 证书 | 用 Let's Encrypt 签发与自动续期（DNS-01 走已有 DNSPod 账号，无需对外开端口），文件按 certbot 命名落到挂载目录供其他 TLS 应用读取 |
 | 通知渠道 | ntfy 与通用 webhook（覆盖钉钉、企业微信、Telegram 等），支持自定义模板与请求头 |
+| 通知路由 | 任务/证书可绑定渠道，没绑定的走默认渠道；每次投递（含失败原因）都留在投递记录里 |
+| IP 来源 | 数据库维护、可单独测试、可排序、显示探测健康；`ipdetect.defaults_file` 为空的地址族提供 YAML 兜底 |
 | 多账号 | 支持多个腾讯云账号，凭证 AES-256-GCM 加密存储 |
 | API Key | 供脚本调用的对外 REST API，限定单个域名或用 `*` 覆盖该账号全部域名，明文仅创建时返回一次 |
 | 界面语言 | 中英双语，账户菜单里切换，选择记在本地；中文是源码里的源字典，英文为译文 |
@@ -177,6 +179,11 @@ GET    /api/history                              变更历史
 GET    /api/stats/ip-changes?family=v4|v6      公网 IP 变更（存活时长图表）
 GET/POST/PUT/DELETE /api/notify/channels[/:id]   通知渠道
 POST   /api/notify/channels/:id/test             发送测试消息
+GET/PUT /api/notify/defaults                     默认通知绑定
+GET    /api/notify/log                           投递记录
+GET/POST/PUT/DELETE /api/settings/ip-pool[/:id]  IP 来源
+POST   /api/settings/ip-pool/:id/test            测试单个来源
+POST   /api/settings/ip-pool/reorder             调整来源顺序
 GET/POST/PUT/DELETE /api/certificates[/:id]      证书管理
 POST   /api/certificates/:id/issue               立即签发/续期（后台执行，返回 202，看 last_status）
 GET/POST/PUT/DELETE /api/keys[/:id]              API Key 管理

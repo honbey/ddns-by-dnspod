@@ -71,8 +71,8 @@ export function CertificatesTable({
   // RUNNING is the one worth filtering for: it answers "is something being
   // issued right now", which is what a page left open is waiting on.
   const resultOptions: FacetedOption[] = [
-    { label: 'OK', value: 'OK' },
-    { label: 'FAIL', value: 'FAIL' },
+    { label: t('common.resultOk'), value: 'OK' },
+    { label: t('common.resultFail'), value: 'FAIL' },
     { label: t('certificates.running'), value: 'RUNNING' },
   ]
   const table = useReactTable({

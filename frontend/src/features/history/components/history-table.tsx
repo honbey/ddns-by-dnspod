@@ -26,15 +26,6 @@ import { DataTablePagination, DataTableToolbar, type FacetedOption } from '@/com
 import { useTranslation } from 'react-i18next'
 import { useHistoryColumns } from './history-columns'
 
-/**
- * SKIP is never in the data: the server does not record runs where the address
- * did not change, so offering it as a filter would only ever answer with empty.
- */
-const STATUS_OPTIONS: FacetedOption[] = [
-  { label: 'OK', value: 'OK' },
-  { label: 'FAIL', value: 'FAIL' },
-]
-
 type HistoryTableProps = {
   data: HistoryEntry[]
   /** Every matching entry on the server, of which `data` is the newest slice. */
@@ -52,6 +43,11 @@ export function HistoryTable({ data, total, loading, domainOptions }: HistoryTab
   const [globalFilter, setGlobalFilter] = useState('')
 
   const { t } = useTranslation()
+  // SKIP is never recorded, so it is not offered as a filter.
+  const statusOptions: FacetedOption[] = [
+    { label: t('common.resultOk'), value: 'OK' },
+    { label: t('common.resultFail'), value: 'FAIL' },
+  ]
   const columns = useHistoryColumns()
 
   const table = useReactTable({
@@ -94,7 +90,7 @@ export function HistoryTable({ data, total, loading, domainOptions }: HistoryTab
           {
             columnId: 'result',
             title: t('history.resultColumn'),
-            options: STATUS_OPTIONS,
+            options: statusOptions,
           },
         ]}
       />

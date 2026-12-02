@@ -137,9 +137,16 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('history.resultColumn')} />
       ),
-      cell: ({ row }) => (
-        <Badge variant={statusVariant(row.original.result)}>{row.original.result}</Badge>
-      ),
+      cell: ({ row }) => {
+        const result = row.original.result
+        const label =
+          result === 'OK'
+            ? t('common.resultOk')
+            : result === 'FAIL'
+              ? t('common.resultFail')
+              : result
+        return <Badge variant={statusVariant(result)}>{label}</Badge>
+      },
       meta: { className: 'w-24' },
     },
   ]

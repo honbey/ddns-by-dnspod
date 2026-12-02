@@ -1,3 +1,6 @@
+# Timeouts are in seconds unless the key name ends in _ms in YAML (_MS in
+# env var names). Keys ending in _sec are also seconds; *_ms keys are milliseconds.
+
 server:
   # Listen address.
   listen: ":8080"

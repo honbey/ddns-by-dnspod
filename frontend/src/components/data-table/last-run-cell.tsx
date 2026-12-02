@@ -30,6 +30,16 @@ type LastRunCellProps = {
  */
 export function LastRunCell({ at, status, message, failCount = 0 }: LastRunCellProps) {
   const { t } = useTranslation()
+  const label =
+    status === 'OK'
+      ? t('common.resultOk')
+      : status === 'FAIL'
+        ? t('common.resultFail')
+        : status === 'RUNNING'
+          ? t('common.statusRunning')
+          : status === 'SKIP'
+            ? t('common.statusSkipped')
+            : status
   return (
     <div className='min-w-0 space-y-0.5'>
       <div className='truncate text-sm'>
@@ -50,7 +60,7 @@ export function LastRunCell({ at, status, message, failCount = 0 }: LastRunCellP
                     {status === 'RUNNING' ? (
                       <Loader2 aria-hidden='true' className='size-3 animate-spin' />
                     ) : null}
-                    {status}
+                    {label}
                   </Badge>
                 </span>
               </TooltipTrigger>
@@ -63,7 +73,7 @@ export function LastRunCell({ at, status, message, failCount = 0 }: LastRunCellP
               {status === 'RUNNING' ? (
                 <Loader2 aria-hidden='true' className='size-3 animate-spin' />
               ) : null}
-              {status}
+              {label}
             </Badge>
           )}
           {failCount > 0 ? (

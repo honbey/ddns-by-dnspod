@@ -40,6 +40,8 @@ func newCache[T any](ttl time.Duration) *cache[T] {
 
 // get returns a value that has not expired yet.
 //
+// A cache with a non-positive TTL is disabled: both get and set are no-ops.
+//
 // Expired entries are dropped on the way, so a key that is never looked up
 // again still gets released by the next sweep.
 func (c *cache[T]) get(key string) (T, bool) {

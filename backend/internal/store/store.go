@@ -54,7 +54,8 @@ func (s *Store) Ping(ctx context.Context) error {
 // DB exposes the underlying GORM handle
 func (s *Store) DB() *gorm.DB { return s.db }
 
-// Encryptor exposes the encryptor
+// Encryptor exposes the encryptor, for handlers that re-encrypt
+// sensitive fields outside a DB write.
 func (s *Store) Encryptor() *Encryptor { return s.enc }
 
 // Close closes the database connection and stops the history keeper

@@ -86,7 +86,6 @@ func (e *Encryptor) Encrypt(plain string) (string, error) {
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", fmt.Errorf("generate nonce: %w", err)
 	}
-	// The nonce is prefixed to the ciphertext and stored along with it
 	sealed := gcm.Seal(nonce, nonce, []byte(plain), nil)
 	return cipherVersionPrefix + id + "." + base64.StdEncoding.EncodeToString(sealed), nil
 }

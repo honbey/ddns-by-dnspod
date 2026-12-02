@@ -54,7 +54,6 @@ type ServerConfig struct {
 	RejectBudgetPerMinute int `mapstructure:"reject_budget_per_minute"`
 }
 
-// DatabaseConfig holds database settings
 // MetricsConfig holds the Prometheus scrape switch.
 type MetricsConfig struct {
 	// Enabled serves /metrics. Off by default: the endpoint is unauthenticated
@@ -64,6 +63,7 @@ type MetricsConfig struct {
 	Enabled bool `mapstructure:"enabled"`
 }
 
+// DatabaseConfig holds database settings.
 type DatabaseConfig struct {
 	Path string `mapstructure:"path"`
 }

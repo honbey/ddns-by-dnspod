@@ -97,7 +97,7 @@ func (s *Server) currentIP(c *gin.Context) {
 		// The reason names the detection endpoints, which are deployment
 		// configuration, so it goes to the log instead of the response
 		slog.Error("could not detect the public address", "family", family, "rid", middleware.RequestIDFrom(c), "error", err)
-		ok(c, gin.H{"ip": "", "family": family, "available": false, "message": "the public address could not be detected"})
+		ok(c, gin.H{"ip": "", "family": family, "available": false})
 		return
 	}
 	ok(c, gin.H{"ip": ip, "family": family, "available": true})

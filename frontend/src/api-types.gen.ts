@@ -876,6 +876,7 @@ export interface components {
         };
         DnsRecord: {
             record_id: number;
+            /** @description The host record, kept in the provider's spelling; the console labels it as the host record. */
             sub_domain: string;
             record_type: string;
             value: string;
@@ -884,6 +885,7 @@ export interface components {
             ttl: number;
             mx: number;
             weight: number;
+            /** @description The provider's status string, ENABLE or DISABLE. */
             status: string;
             remark: string;
             updated_on: string;
@@ -950,9 +952,7 @@ export interface components {
             hosts: string[];
             record_type: string;
             record_line: string;
-            /** @default 600 */
             ttl: number;
-            /** @default true */
             enabled: boolean;
             cron_expr: string;
             current_ip: string;
@@ -961,7 +961,6 @@ export interface components {
             last_status: string;
             last_message: string;
             fail_count: number;
-            /** @default true */
             notify_on_change: boolean;
             notifications: components["schemas"]["NotifyBindingView"][];
             created_at: string;
@@ -1191,6 +1190,7 @@ export interface components {
             owner_id?: number | null;
             /** @enum {string} */
             event: "ddns" | "certificate" | "backup";
+            /** @description The channel that was tried; a historical reference, so it may name a row that no longer exists. Read channel_name for what was sent to. */
             channel_id: number;
             /** @description Snapshot taken at send time, so the row stays readable after the channel is deleted. */
             channel_name: string;
@@ -1214,7 +1214,6 @@ export interface components {
             renew_cron: string;
             /** @description Days before expiry to renew; 0 uses acme.renew_before_days. */
             renew_before_days: number;
-            /** @default true */
             notify_on_issue: boolean;
             notifications: components["schemas"]["NotifyBindingView"][];
             last_issued_at: string | null;
@@ -1258,6 +1257,7 @@ export interface components {
             /** @description The one domain this key covers, or `*` for every domain of the account. See model.APIKeyWildcard. */
             domain: string;
             account_id: number;
+            /** @description On create, omitted means true; on update, omitted keeps the stored value. */
             enabled?: boolean;
         };
         IPSource: {
@@ -1269,10 +1269,7 @@ export interface components {
             family: "v4" | "v6";
             /** @description Dotted JSON path to the address (e.g. `data.ip`); empty means the response body is the address itself. */
             path: string;
-            /**
-             * @description Only enabled sources are probed.
-             * @default true
-             */
+            /** @description Only enabled sources are probed. */
             enabled: boolean;
             comment: string;
             /** @description Walk order within the family; lower is asked first. */
@@ -1299,6 +1296,7 @@ export interface components {
             /** @enum {string} */
             family: "v4" | "v6";
             path?: string;
+            /** @description On create, omitted means true; on update, omitted keeps the stored value. */
             enabled?: boolean;
             comment?: string;
             /** @description Per-source timeout; 0 uses ipdetect.timeout. Only a value below the global timeout takes effect - a larger one is ignored. */

@@ -164,7 +164,7 @@ func TestRecordFailureWithoutNames(t *testing.T) {
 		t.Fatalf("create the channel: %v", err)
 	}
 
-	cert := model.Certificate{Name: "site", Domains: "", AccountID: 1, KeyType: KeyEC256}
+	cert := model.Certificate{Name: "site", AccountID: 1, KeyType: KeyEC256}
 	if err := st.DB().Create(&cert).Error; err != nil {
 		t.Fatalf("create the certificate: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestStartUnwindsTheInFlightCount(t *testing.T) {
 	})
 	// The account it names does not exist, so the run fails at its first step
 	// and reaches the end of the goroutine without touching the network.
-	cert := model.Certificate{Name: "site", Domains: `["example.com"]`, KeyType: KeyEC256, AccountID: 4242}
+	cert := model.Certificate{Name: "site", Domains: model.HostList{"example.com"}, KeyType: KeyEC256, AccountID: 4242}
 	if err := st.DB().Create(&cert).Error; err != nil {
 		t.Fatalf("create the certificate: %v", err)
 	}
@@ -294,7 +294,7 @@ func TestIssuanceSlotsBoundTheConcurrency(t *testing.T) {
 		Timeout:   1,
 		OutputDir: t.TempDir(),
 	})
-	cert := model.Certificate{Name: "site", Domains: `["example.com"]`, KeyType: KeyEC256, AccountID: 1}
+	cert := model.Certificate{Name: "site", Domains: model.HostList{"example.com"}, KeyType: KeyEC256, AccountID: 1}
 	if err := st.DB().Create(&cert).Error; err != nil {
 		t.Fatalf("create the certificate: %v", err)
 	}

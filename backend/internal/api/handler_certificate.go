@@ -85,13 +85,7 @@ type certificateView struct {
 // certificateViewOf renders one row for the API, including the directory its
 // files are written to.
 func (s *Server) certificateViewOf(cert *model.Certificate) certificateView {
-	names, err := model.CertificateNames(cert.Domains)
-	if err != nil {
-		// A row whose domain list cannot be read is still worth showing: it is
-		// the row someone has to fix.
-		slog.Error("could not read the domains of this account", "certificate", cert.ID, "error", err)
-		names = nil
-	}
+	names := cert.Domains.Strings()
 	if names == nil {
 		names = []string{}
 	}
@@ -209,11 +203,6 @@ func (s *Server) createCertificate(c *gin.Context) {
 		return
 	}
 
-	encoded, err := model.EncodeCertificateNames(domains)
-	if err != nil {
-		serverError(c, err)
-		return
-	}
 	renewCron, err := normaliseRenewCron(input.RenewCron, s.acme.Config().DefaultRenewCron())
 	if err != nil {
 		badRequest(c, err.Error())
@@ -237,7 +226,7 @@ func (s *Server) createCertificate(c *gin.Context) {
 	cert := model.Certificate{
 		Name:            name,
 		AccountID:       account.ID,
-		Domains:         encoded,
+		Domains:         model.HostList(domains),
 		KeyType:         keyType,
 		OutputDir:       output,
 		RenewCron:       renewCron,
@@ -307,12 +296,7 @@ func (s *Server) updateCertificate(c *gin.Context) {
 		if s.rejectUncoveredNames(c, target, domains) {
 			return
 		}
-		encoded, err := model.EncodeCertificateNames(domains)
-		if err != nil {
-			serverError(c, err)
-			return
-		}
-		updates["domains"] = encoded
+		updates["domains"] = model.HostList(domains)
 	}
 	if input.KeyType != "" {
 		keyType := strings.TrimSpace(input.KeyType)
@@ -334,12 +318,7 @@ func (s *Server) updateCertificate(c *gin.Context) {
 		// branch above already checked them against this account; an account-only
 		// update is the one that would otherwise slip through unchecked.
 		if input.Domains == nil {
-			names, err := model.CertificateNames(cert.Domains)
-			if err != nil {
-				serverError(c, err)
-				return
-			}
-			if s.rejectUncoveredNames(c, input.AccountID, names) {
+			if s.rejectUncoveredNames(c, input.AccountID, cert.Domains.Strings()) {
 				return
 			}
 		}

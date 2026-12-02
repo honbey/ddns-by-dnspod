@@ -6,8 +6,8 @@ import (
 	"fmt"
 )
 
-// HostList is the set of subdomains one DDNS task keeps pointed at the same
-// address, stored as a JSON array.
+// HostList is a name list stored as a JSON array: the subdomains one DDNS task
+// keeps pointed at the same address, and a certificate's subject and SANs.
 type HostList []string
 
 func (h HostList) Value() (driver.Value, error) {

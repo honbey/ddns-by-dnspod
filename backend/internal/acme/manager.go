@@ -321,9 +321,9 @@ func (m *Manager) AdoptLegacyAutoRenew() error {
 
 // run performs one issuance and records what came of it.
 func (m *Manager) run(cert *model.Certificate) {
-	names, err := model.CertificateNames(cert.Domains)
-	if err != nil || len(names) == 0 {
-		slog.Error("certificate has an unusable domain list", "certificate", cert.ID, "name", cert.Name, "error", err)
+	names := cert.Domains.Strings()
+	if len(names) == 0 {
+		slog.Error("certificate has an unusable domain list", "certificate", cert.ID, "name", cert.Name)
 		m.recordFailure(cert, nil, "this certificate has no usable domain list")
 		return
 	}

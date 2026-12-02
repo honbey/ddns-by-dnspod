@@ -85,6 +85,37 @@ func TestCreateIPSourceAppliesWithoutRestart(t *testing.T) {
 	}
 }
 
+// A source created with enabled=false stays disabled. The model used to carry
+// gorm:"default:true" here, which made GORM drop the zero value from the INSERT
+// so the DB default won and the row came back enabled.
+func TestCreateDisabledIPSourceStaysDisabled(t *testing.T) {
+	srv, cfg := newTestServer(t)
+
+	rec := do(t, srv, cfg, http.MethodPost, "/api/settings/ip-pool", map[string]any{
+		"name": "v4", "url": "https://v4.example.com/ip", "family": "v4",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("want 201, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	rec = do(t, srv, cfg, http.MethodPost, "/api/settings/ip-pool", map[string]any{
+		"name": "v4 spare", "url": "https://spare.example.com/ip", "family": "v4", "enabled": false,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("want 201, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := decodeIPSource(t, rec.Body.Bytes()); got.Enabled {
+		t.Fatalf("created source = %+v, want it disabled", got)
+	}
+
+	rec = do(t, srv, cfg, http.MethodGet, "/api/settings/ip-pool", nil)
+	for _, source := range decodeIPSources(t, rec.Body.Bytes()) {
+		if source.Name == "v4 spare" && source.Enabled {
+			t.Fatalf("stored source = %+v, want it disabled", source)
+		}
+	}
+}
+
 // Enabled is the switch: a disabled row stays on the page but is not walked.
 // The last enabled one cannot be switched off, or the pool would be empty and
 // every task would fail with no hint of why.

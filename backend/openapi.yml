@@ -1274,7 +1274,7 @@ components:
         [record_id, sub_domain, record_type, value, line, line_id, ttl, mx, weight, status, remark, updated_on]
       properties:
         record_id: { type: integer }
-        sub_domain: { type: string }
+        sub_domain: { type: string, description: "The host record, kept in the provider's spelling; the console labels it as the host record." }
         record_type: { type: string }
         value: { type: string }
         line: { type: string }
@@ -1282,7 +1282,7 @@ components:
         ttl: { type: integer }
         mx: { type: integer }
         weight: { type: integer }
-        status: { type: string }
+        status: { type: string, description: "The provider's status string, ENABLE or DISABLE." }
         remark: { type: string }
         updated_on: { type: string }
     RecordInput:
@@ -1373,8 +1373,8 @@ components:
           description: Subdomains this one task keeps pointed at the same address; @ is the apex.
         record_type: { type: string }
         record_line: { type: string }
-        ttl: { type: integer, default: 600 }
-        enabled: { type: boolean, default: true }
+        ttl: { type: integer }
+        enabled: { type: boolean }
         cron_expr: { type: string }
         current_ip: { type: string }
         ip_since: { type: string, nullable: true }
@@ -1382,7 +1382,7 @@ components:
         last_status: { type: string }
         last_message: { type: string }
         fail_count: { type: integer }
-        notify_on_change: { type: boolean, default: true }
+        notify_on_change: { type: boolean }
         notifications:
           type: array
           items: { $ref: "#/components/schemas/NotifyBindingView" }
@@ -1652,7 +1652,9 @@ components:
         owner_type: { type: string, enum: [task, certificate, backup] }
         owner_id: { type: integer, nullable: true }
         event: { type: string, enum: [ddns, certificate, backup] }
-        channel_id: { type: integer }
+        channel_id:
+          type: integer
+          description: The channel that was tried; a historical reference, so it may name a row that no longer exists. Read channel_name for what was sent to.
         channel_name: { type: string, description: "Snapshot taken at send time, so the row stays readable after the channel is deleted." }
         channel_type: { type: string }
         template_id: { type: integer }
@@ -1677,7 +1679,7 @@ components:
         renew_before_days:
           type: integer
           description: Days before expiry to renew; 0 uses acme.renew_before_days.
-        notify_on_issue: { type: boolean, default: true }
+        notify_on_issue: { type: boolean }
         notifications:
           type: array
           items: { $ref: "#/components/schemas/NotifyBindingView" }
@@ -1735,7 +1737,7 @@ components:
             The one domain this key covers, or `*` for every domain of the
             account. See model.APIKeyWildcard.
         account_id: { type: integer }
-        enabled: { type: boolean }
+        enabled: { type: boolean, description: "On create, omitted means true; on update, omitted keeps the stored value." }
 
     IPSource:
       type: object
@@ -1748,7 +1750,7 @@ components:
         path:
           type: string
           description: Dotted JSON path to the address (e.g. `data.ip`); empty means the response body is the address itself.
-        enabled: { type: boolean, default: true, description: Only enabled sources are probed. }
+        enabled: { type: boolean, description: Only enabled sources are probed. }
         comment: { type: string }
         position: { type: integer, description: Walk order within the family; lower is asked first. }
         timeout_sec: { type: integer, description: Per-source timeout; 0 uses ipdetect.timeout. Only a value below the global timeout takes effect - a larger one is ignored. }
@@ -1765,7 +1767,7 @@ components:
         url: { type: string }
         family: { type: string, enum: [v4, v6] }
         path: { type: string }
-        enabled: { type: boolean }
+        enabled: { type: boolean, description: "On create, omitted means true; on update, omitted keeps the stored value." }
         comment: { type: string }
         timeout_sec:
           type: integer

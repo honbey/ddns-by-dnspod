@@ -125,10 +125,13 @@ const (
 // ChannelName is a snapshot taken at send time, so a row stays readable after
 // the channel it names is deleted.
 type NotificationLog struct {
-	ID          uint      `json:"id" gorm:"primarykey"`
-	OwnerType   string    `json:"owner_type" gorm:"size:16;not null;index"`
-	OwnerID     *uint     `json:"owner_id" gorm:"index"`
-	Event       string    `json:"event" gorm:"size:32;not null"`
+	ID        uint   `json:"id" gorm:"primarykey"`
+	OwnerType string `json:"owner_type" gorm:"size:16;not null;index"`
+	OwnerID   *uint  `json:"owner_id" gorm:"index"`
+	Event     string `json:"event" gorm:"size:32;not null"`
+	// ChannelID is a historical reference, not a live link: the row keeps the
+	// name and type it was sent through (see ChannelName), so this may name a
+	// channel that has since been deleted. Nothing joins on it.
 	ChannelID   uint      `json:"channel_id" gorm:"index"`
 	ChannelName string    `json:"channel_name" gorm:"size:64"`
 	ChannelType string    `json:"channel_type" gorm:"size:32"`

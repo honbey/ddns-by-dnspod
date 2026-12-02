@@ -2,8 +2,6 @@
 package model
 
 import (
-	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -179,12 +177,15 @@ func (NotifyChannel) TableName() string { return "notify_channels" }
 // JSON path; empty means the response body is the address itself. Only sources
 // with Enabled set are probed.
 type IPSource struct {
-	ID      uint   `json:"id" gorm:"primarykey"`
-	Name    string `json:"name" gorm:"size:64;not null"`
-	URL     string `json:"url" gorm:"size:512;not null"`
-	Family  string `json:"family" gorm:"size:8;not null;index"`
-	Path    string `json:"path" gorm:"size:255"`
-	Enabled bool   `json:"enabled" gorm:"default:true"`
+	ID     uint   `json:"id" gorm:"primarykey"`
+	Name   string `json:"name" gorm:"size:64;not null"`
+	URL    string `json:"url" gorm:"size:512;not null"`
+	Family string `json:"family" gorm:"size:8;not null;index"`
+	Path   string `json:"path" gorm:"size:255"`
+	// Enabled carries no gorm default on purpose: a default tag makes GORM drop
+	// the zero value from the INSERT, so a source created with enabled=false
+	// came back enabled. The handler decides the create default instead.
+	Enabled bool   `json:"enabled"`
 	Comment string `json:"comment" gorm:"size:255"`
 	// Position is the walk order within a family; the row with the lowest
 	// value is asked first. It is explicit rather than the creation order so a
@@ -253,9 +254,11 @@ type Certificate struct {
 	// key: deleting an account that is still in use is refused by the handler,
 	// in words that say what to do instead, rather than by the driver.
 	AccountID uint `json:"account_id" gorm:"index;not null"`
-	// Domains is a JSON array of names: the first is the certificate's subject,
-	// the rest are subject alternative names. A name may start with "*.".
-	Domains string `json:"domains" gorm:"type:text;not null"`
+	// Domains is the certificate's name list: the first is the subject, the rest
+	// are subject alternative names. A name may start with "*.". Stored through
+	// HostList, the same way a task stores its hosts, so the two list columns
+	// have one representation.
+	Domains HostList `json:"domains" gorm:"type:text;not null"`
 	// KeyType is one of the key types acme.KeyTypes lists.
 	KeyType string `json:"key_type" gorm:"size:16;not null;default:'ec256'"`
 	// OutputDir is the subdirectory of acme.output_dir the files are written
@@ -287,27 +290,6 @@ type Certificate struct {
 
 // TableName specifies the table name
 func (Certificate) TableName() string { return "certificates" }
-
-// CertificateNames decodes the stored domain list of a certificate.
-func CertificateNames(encoded string) ([]string, error) {
-	if strings.TrimSpace(encoded) == "" {
-		return nil, nil
-	}
-	var names []string
-	if err := json.Unmarshal([]byte(encoded), &names); err != nil {
-		return nil, fmt.Errorf("decode certificate domains: %w", err)
-	}
-	return names, nil
-}
-
-// EncodeCertificateNames is the storage form of a certificate's domain list.
-func EncodeCertificateNames(names []string) (string, error) {
-	encoded, err := json.Marshal(names)
-	if err != nil {
-		return "", fmt.Errorf("encode certificate domains: %w", err)
-	}
-	return string(encoded), nil
-}
 
 // APIKeyCovers reports whether a key scoped to scope may touch domain.
 //

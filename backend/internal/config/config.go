@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robfig/cron/v3"
 	"github.com/spf13/viper"
 
 	"ddns-by-dnspod/internal/ipdetect"
@@ -72,6 +73,24 @@ type HistoryConfig struct {
 	// RetentionDays is the age at which a history row is deleted. 0 keeps
 	// everything forever, which is what the table did before it had a keeper.
 	RetentionDays int `mapstructure:"retention_days"`
+}
+
+// BackupConfig holds the automatic backup settings.
+type BackupConfig struct {
+	// Enabled turns on the schedule. Off by default: whether a deployment
+	// keeps copies at all, and where they live, is an operator decision, not
+	// a default this process should make for it.
+	Enabled bool `mapstructure:"enabled"`
+	// Schedule is the cron expression of the snapshot, in the server's local
+	// time, the same five-field form the task schedules use.
+	Schedule string `mapstructure:"schedule"`
+	// Dir is where the snapshots land.
+	Dir string `mapstructure:"dir"`
+	// KeepDaily keeps the newest snapshot of each of this many recent days.
+	KeepDaily int `mapstructure:"keep_daily"`
+	// KeepMonthly keeps the oldest snapshot of each of this many recent
+	// months: the anchor a restore reaches for once the recent days are gone.
+	KeepMonthly int `mapstructure:"keep_monthly"`
 }
 
 // OIDCConfig holds the resource server half of the OIDC setup.
@@ -421,6 +440,7 @@ type Config struct {
 	Metrics   MetricsConfig   `mapstructure:"metrics"`
 	Database  DatabaseConfig  `mapstructure:"database"`
 	History   HistoryConfig   `mapstructure:"history"`
+	Backup    BackupConfig    `mapstructure:"backup"`
 	OIDC      OIDCConfig      `mapstructure:"oidc"`
 	Frontend  FrontendConfig  `mapstructure:"frontend"`
 	Crypto    CryptoConfig    `mapstructure:"crypto"`
@@ -464,6 +484,11 @@ func setDefaults(v *viper.Viper) {
 	// ever grows, and a record that flaps every five minutes fills it with rows
 	// nobody will ever page through.
 	v.SetDefault("history.retention_days", 90)
+	v.SetDefault("backup.enabled", false)
+	v.SetDefault("backup.schedule", "0 3 * * *")
+	v.SetDefault("backup.dir", "backups")
+	v.SetDefault("backup.keep_daily", 7)
+	v.SetDefault("backup.keep_monthly", 6)
 
 	// Every key needs a default: viper only lets AutomaticEnv override a key it
 	// already knows about, so a missing one turns its environment variable into
@@ -604,6 +629,17 @@ func (c *Config) Validate() []string {
 		warnings = append(warnings,
 			"notifier.allow_private ignored "+strings.Join(rejected, ", ")+
 				": every entry must be a CIDR or an IP address")
+	}
+
+	// An unparseable schedule with the switch on means the database is never
+	// backed up while the operator believes it is. The scheduler refuses to
+	// start with it; this names the problem at the same place the rest of the
+	// configuration is read back.
+	if c.Backup.Enabled {
+		if _, err := cron.ParseStandard(c.Backup.Schedule); err != nil {
+			warnings = append(warnings,
+				fmt.Sprintf("backup.schedule %q is not a valid cron expression: the schedule is not started and the database is not backed up automatically", c.Backup.Schedule))
+		}
 	}
 
 	return warnings

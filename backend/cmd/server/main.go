@@ -25,6 +25,7 @@ import (
 	"ddns-by-dnspod/internal/api"
 	"ddns-by-dnspod/internal/api/middleware"
 	"ddns-by-dnspod/internal/auth"
+	"ddns-by-dnspod/internal/backup"
 	"ddns-by-dnspod/internal/config"
 	"ddns-by-dnspod/internal/ddns"
 	"ddns-by-dnspod/internal/frontend"
@@ -305,6 +306,9 @@ func main() {
 		os.Exit(1)
 	}
 	certScheduler := acme.NewScheduler(certManager)
+	// The snapshots go to the configured directory; the store is passed only
+	// for the failure announcements to read the default bindings through.
+	backupScheduler := backup.New(st, sender, cfg.Database.Path, cfg.Backup)
 	// How long shutdown gives a run in flight before it stops waiting for it.
 	const issuanceShutdownWait = 10 * time.Second
 
@@ -384,6 +388,18 @@ func main() {
 		}
 		os.Exit(1)
 	}
+	if err := backupScheduler.Start(); err != nil {
+		// The schedule is refused rather than skipped when its expression is
+		// unparseable: a backup that silently never runs is the failure this
+		// feature exists to prevent.
+		slog.Error("failed to start the backup schedule", "error", err)
+		scheduler.Stop()
+		certScheduler.Stop()
+		if err := st.Close(); err != nil {
+			slog.Error("failed to close the database", "error", err)
+		}
+		os.Exit(1)
+	}
 
 	// The serve error is reported back to the main goroutine instead of being
 	// logged in here: os.Exit from a goroutine would terminate the process
@@ -417,6 +433,7 @@ func main() {
 
 	scheduler.Stop()
 	certScheduler.Stop()
+	backupScheduler.Stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

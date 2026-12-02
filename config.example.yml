@@ -27,6 +27,22 @@ database:
   # SQLite file path; mount this directory in containers.
   path: "data/ddns.db"
 
+backup:
+  # Automatic snapshots of the database above. Off by default: whether a
+  # deployment keeps copies is an operator decision. Back up the key file
+  # (crypto.key_file) wherever these go: without it a restored database is
+  # unreadable.
+  enabled: false
+  # Five-field cron, in the server's local time.
+  schedule: "0 3 * * *"
+  # Where the snapshots land, one file per run.
+  dir: "backups"
+  # Newest snapshot of each of this many recent days...
+  keep_daily: 7
+  # ...plus the oldest snapshot of each of this many recent months. The newest
+  # snapshot is kept either way, whatever its age.
+  keep_monthly: 6
+
 history:
   # Days a change history row is kept; 0 keeps everything.
   retention_days: 90

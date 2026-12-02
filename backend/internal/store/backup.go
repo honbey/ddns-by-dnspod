@@ -106,3 +106,25 @@ func syncDir(dir string) error {
 	defer f.Close()
 	return f.Sync()
 }
+
+// IntegrityCheck asks SQLite whether a snapshot is a sound database - the
+// answer a backup gives to "is this copy any good?" before someone needs it.
+// The file is opened with no pragmas at all: a check that wrote anything to
+// the file it was checking would have failed at the one moment it existed to
+// reassure, and a read-only pass creates no journal files beside it.
+func IntegrityCheck(path string) error {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return fmt.Errorf("open the snapshot: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	var result string
+	if err := db.QueryRow("PRAGMA integrity_check").Scan(&result); err != nil {
+		return fmt.Errorf("run the integrity check: %w", err)
+	}
+	if result != "ok" {
+		return fmt.Errorf("the snapshot is not a sound database: %s", result)
+	}
+	return nil
+}

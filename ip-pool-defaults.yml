@@ -11,17 +11,29 @@
 # (or point ipdetect.defaults_file elsewhere) to use another list.
 
 sources:
-  - name: ipify
-    url: https://api.ipify.org
-    family: v4
   - name: checkip.amazonaws.com
     url: https://checkip.amazonaws.com
     family: v4
   - name: ip.sb
     url: https://api.ip.sb/ip
     family: v4
-  - name: ipify-json
-    url: https://api.ipify.org?format=json
+  - name: ipv4.ip.sb
+    url: http://ipv4.ip.sb
+    family: v4
+  - name: api-ipv4.ip.sb
+    url: http://api-ipv4.ip.sb
+    family: v4
+  - name: v4.ident.me
+    url: https://v4.ident.me
+    family: v4
+  - name: v4.tnedi.me
+    url: https://v4.tnedi.me
+    family: v4
+  - name: ipv4.icanhazip.com
+    url: https://ipv4.icanhazip.com
+    family: v4
+  - name: ipv4.jsonip.com
+    url: https://ipv4.jsonip.com
     family: v4
     path: ip
 
@@ -34,3 +46,13 @@ sources:
   - name: ip.sb-v6
     url: https://api-ipv6.ip.sb/ip
     family: v6
+  - name: v6.ident.me
+    url: https://v6.ident.me
+    family: v6
+  - name: ipv6.icanhazip.com
+    url: https://ipv6.icanhazip.com
+    family: v6
+  - name: ipv6.jsonip.com
+    url: https://ipv6.jsonip.com
+    family: v6
+    path: ip

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -46,6 +48,23 @@ func Resolve(db *gorm.DB, ownerType string, inputs []BindingInput) (model.Notifi
 	if !ok {
 		return nil, fmt.Errorf("unknown notification owner type %q", ownerType)
 	}
+	return resolve(db, event, true, inputs)
+}
+
+// ResolveDefaults validates the deployment defaults: the channels every owner
+// without a list of its own announces through.
+//
+// A default has no single event, so its template may name either one and may
+// also be left out entirely (0), which sends the built-in message. The event
+// is judged when the message is sent, not when the default is saved.
+func ResolveDefaults(db *gorm.DB, inputs []BindingInput) (model.NotificationList, error) {
+	return resolve(db, "", false, inputs)
+}
+
+// resolve is the shared validation of both lists. requireEvent makes the
+// template mandatory and bound to event; without it a template is optional
+// and may be for any event.
+func resolve(db *gorm.DB, event string, requireEvent bool, inputs []BindingInput) (model.NotificationList, error) {
 	if len(inputs) > MaxBindings {
 		return nil, fmt.Errorf("at most %d notification channels are allowed", MaxBindings)
 	}
@@ -57,8 +76,11 @@ func Resolve(db *gorm.DB, ownerType string, inputs []BindingInput) (model.Notifi
 	templateIDs := make([]uint, 0, len(inputs))
 	seenChannels := make(map[uint]bool, len(inputs))
 	for _, input := range inputs {
-		if input.ChannelID == 0 || input.TemplateID == 0 {
-			return nil, errors.New("channel_id and template_id are required")
+		if input.ChannelID == 0 {
+			return nil, errors.New("channel_id is required")
+		}
+		if requireEvent && input.TemplateID == 0 {
+			return nil, errors.New("template_id is required")
 		}
 		if seenChannels[input.ChannelID] {
 			return nil, errors.New("each channel may be bound once")
@@ -71,7 +93,9 @@ func Resolve(db *gorm.DB, ownerType string, inputs []BindingInput) (model.Notifi
 			return nil, err
 		}
 		channelIDs = append(channelIDs, input.ChannelID)
-		templateIDs = append(templateIDs, input.TemplateID)
+		if input.TemplateID != 0 {
+			templateIDs = append(templateIDs, input.TemplateID)
+		}
 	}
 
 	var channels []model.NotifyChannel
@@ -79,8 +103,10 @@ func Resolve(db *gorm.DB, ownerType string, inputs []BindingInput) (model.Notifi
 		return nil, fmt.Errorf("read notification channels: %w", err)
 	}
 	var templates []model.NotifyTemplate
-	if err := db.Where("id IN ?", templateIDs).Find(&templates).Error; err != nil {
-		return nil, fmt.Errorf("read notification templates: %w", err)
+	if len(templateIDs) > 0 {
+		if err := db.Where("id IN ?", templateIDs).Find(&templates).Error; err != nil {
+			return nil, fmt.Errorf("read notification templates: %w", err)
+		}
 	}
 
 	byChannel := make(map[uint]model.NotifyChannel, len(channels))
@@ -97,12 +123,14 @@ func Resolve(db *gorm.DB, ownerType string, inputs []BindingInput) (model.Notifi
 		if _, exists := byChannel[input.ChannelID]; !exists {
 			return nil, fmt.Errorf("notification channel %d does not exist", input.ChannelID)
 		}
-		template, exists := byTemplate[input.TemplateID]
-		if !exists {
-			return nil, fmt.Errorf("notification template %d does not exist", input.TemplateID)
-		}
-		if template.Event != event {
-			return nil, fmt.Errorf("template %q is for %s events, not %s", template.Name, template.Event, event)
+		if input.TemplateID != 0 {
+			template, exists := byTemplate[input.TemplateID]
+			if !exists {
+				return nil, fmt.Errorf("notification template %d does not exist", input.TemplateID)
+			}
+			if requireEvent && template.Event != event {
+				return nil, fmt.Errorf("template %q is for %s events, not %s", template.Name, template.Event, event)
+			}
 		}
 		refs = append(refs, model.NotificationRef{
 			ChannelID:  input.ChannelID,
@@ -119,6 +147,9 @@ func Resolve(db *gorm.DB, ownerType string, inputs []BindingInput) (model.Notifi
 // what keeps a list endpoint from issuing a query per row. References whose
 // channel or template has disappeared are skipped and logged: one dangling
 // reference must not take down the page that shows it.
+//
+// TemplateID 0 is not dangling: it is a reference that names no template and
+// sends the built-in message, which is how a default binding may be written.
 func Load(db *gorm.DB, lists map[uint]model.NotificationList) (map[uint][]Loaded, error) {
 	out := make(map[uint][]Loaded, len(lists))
 	channelIDs := make([]uint, 0, len(lists))
@@ -131,7 +162,7 @@ func Load(db *gorm.DB, lists map[uint]model.NotificationList) (map[uint][]Loaded
 				seenChannels[ref.ChannelID] = true
 				channelIDs = append(channelIDs, ref.ChannelID)
 			}
-			if !seenTemplates[ref.TemplateID] {
+			if ref.TemplateID != 0 && !seenTemplates[ref.TemplateID] {
 				seenTemplates[ref.TemplateID] = true
 				templateIDs = append(templateIDs, ref.TemplateID)
 			}
@@ -146,8 +177,10 @@ func Load(db *gorm.DB, lists map[uint]model.NotificationList) (map[uint][]Loaded
 		return nil, fmt.Errorf("read notification channels: %w", err)
 	}
 	var templates []model.NotifyTemplate
-	if err := db.Where("id IN ?", templateIDs).Find(&templates).Error; err != nil {
-		return nil, fmt.Errorf("read notification templates: %w", err)
+	if len(templateIDs) > 0 {
+		if err := db.Where("id IN ?", templateIDs).Find(&templates).Error; err != nil {
+			return nil, fmt.Errorf("read notification templates: %w", err)
+		}
 	}
 	byChannel := make(map[uint]model.NotifyChannel, len(channels))
 	for _, channel := range channels {
@@ -161,28 +194,36 @@ func Load(db *gorm.DB, lists map[uint]model.NotificationList) (map[uint][]Loaded
 	for ownerID, refs := range lists {
 		for _, ref := range refs {
 			channel, hasChannel := byChannel[ref.ChannelID]
-			template, hasTemplate := byTemplate[ref.TemplateID]
-			if !hasChannel || !hasTemplate {
-				slog.Warn("notification reference points at a missing row",
+			if !hasChannel {
+				slog.Warn("notification reference points at a missing channel",
 					"owner", ownerID,
 					"channel", ref.ChannelID,
-					"template", ref.TemplateID,
 				)
 				continue
 			}
-			out[ownerID] = append(out[ownerID], Loaded{
-				Ref:      ref,
-				Channel:  channel,
-				Template: template,
-			})
+			loaded := Loaded{Ref: ref, Channel: channel}
+			if ref.TemplateID != 0 {
+				template, hasTemplate := byTemplate[ref.TemplateID]
+				if !hasTemplate {
+					slog.Warn("notification reference points at a missing template",
+						"owner", ownerID,
+						"channel", ref.ChannelID,
+						"template", ref.TemplateID,
+					)
+					continue
+				}
+				loaded.Template = template
+			}
+			out[ownerID] = append(out[ownerID], loaded)
 		}
 	}
 	return out, nil
 }
 
-// Usage counts how many tasks and certificates still reference each of the
-// given channel or template ids. Deleting a row that is still addressed would
-// silently stop notifications that were explicitly configured.
+// Usage counts how many tasks, certificates and default bindings still
+// reference each of the given channel or template ids. Deleting a row that is
+// still addressed would silently stop notifications that were explicitly
+// configured.
 //
 // A row whose stored list cannot be read is skipped: one broken cell must not
 // take down the delete of an unrelated channel.
@@ -191,6 +232,21 @@ func Usage(db *gorm.DB, channelIDs, templateIDs []uint) (map[uint]int, map[uint]
 	usedTemplates := make(map[uint]int)
 	if len(channelIDs) == 0 && len(templateIDs) == 0 {
 		return usedChannels, usedTemplates, nil
+	}
+
+	count := func(refs []model.NotificationRef) {
+		for _, ref := range refs {
+			for _, id := range channelIDs {
+				if ref.ChannelID == id {
+					usedChannels[id]++
+				}
+			}
+			for _, id := range templateIDs {
+				if ref.TemplateID == id {
+					usedTemplates[id]++
+				}
+			}
+		}
 	}
 
 	for _, table := range []string{"ddns_tasks", "certificates"} {
@@ -211,37 +267,48 @@ func Usage(db *gorm.DB, channelIDs, templateIDs []uint) (map[uint]int, map[uint]
 					"table", table, "row", row.ID, "error", err)
 				continue
 			}
-			for _, ref := range refs {
-				for _, id := range channelIDs {
-					if ref.ChannelID == id {
-						usedChannels[id]++
-					}
-				}
-				for _, id := range templateIDs {
-					if ref.TemplateID == id {
-						usedTemplates[id]++
-					}
-				}
-			}
+			count(refs)
+		}
+	}
+
+	// The default bindings are a third owner. Deleting a channel or template
+	// they name would stop every notification that falls back to them, with
+	// no row left to explain why.
+	var setting model.Setting
+	switch err := db.Where("key = ?", DefaultsSettingKey).Take(&setting).Error; {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		// No defaults configured.
+	case err != nil:
+		return nil, nil, fmt.Errorf("read the default notification bindings: %w", err)
+	case strings.TrimSpace(setting.Value) != "":
+		var refs []model.NotificationRef
+		if err := json.Unmarshal([]byte(setting.Value), &refs); err != nil {
+			slog.Warn("the stored default notification list cannot be read, skipping it", "error", err)
+		} else {
+			count(refs)
 		}
 	}
 	return usedChannels, usedTemplates, nil
 }
 
-// Send delivers one notification. Disabled channels and a template for another
-// event are skipped with a warning: both are states the configuration allows,
-// but silently dropping an explicitly configured notification hides the reason.
-func (b Loaded) Send(sender *notifier.Sender, msg notifier.Message) error {
+// Send delivers one notification and reports what happened, so the caller can
+// put it in the delivery log.
+//
+// Disabled channels and a template for another event are skipped with a
+// warning: both are states the configuration allows, but silently dropping an
+// explicitly configured notification hides the reason. A reference with no
+// template (ID 0) sends the built-in message.
+func (b Loaded) Send(sender *notifier.Sender, msg notifier.Message) (string, error) {
 	if !b.Channel.Enabled {
 		slog.Warn("skipping a notification bound to a disabled channel",
 			"channel", b.Channel.ID, "template", b.Template.ID, "event", msg.Event)
-		return nil
+		return model.NotifyLogSkipped, nil
 	}
-	if b.Template.Event != msg.Event {
+	if b.Template.ID != 0 && b.Template.Event != msg.Event {
 		slog.Warn("skipping a notification whose template is for another event",
 			"channel", b.Channel.ID, "template", b.Template.ID,
 			"template_event", b.Template.Event, "event", msg.Event)
-		return nil
+		return model.NotifyLogSkipped, nil
 	}
 
 	if b.Ref.Title != "" {
@@ -254,12 +321,158 @@ func (b Loaded) Send(sender *notifier.Sender, msg notifier.Message) error {
 		Tags:    b.Ref.Tags,
 		Headers: b.Ref.Headers,
 	}
-	if strings.TrimSpace(b.Template.Body) != "" {
+	if b.Template.ID != 0 && strings.TrimSpace(b.Template.Body) != "" {
 		body, err := notifier.Render(b.Template.Body, msg)
 		if err != nil {
-			return err
+			return model.NotifyLogFailed, err
 		}
 		extra.Body = body
 	}
-	return sender.Dispatch(b.Channel.Type, b.Channel.Config, msg, extra)
+	if err := sender.Dispatch(b.Channel.Type, b.Channel.Config, msg, extra); err != nil {
+		return model.NotifyLogFailed, err
+	}
+	return model.NotifyLogSent, nil
+}
+
+// DefaultsSettingKey is the settings row holding the default bindings: the
+// channels every owner that configured none of its own announces through.
+const DefaultsSettingKey = "notify.defaults"
+
+// LoadDefaults reads the deployment default bindings, resolved against the
+// rows they point at. A missing setting is an empty list, not an error.
+func LoadDefaults(db *gorm.DB) ([]Loaded, error) {
+	var row model.Setting
+	err := db.Where("key = ?", DefaultsSettingKey).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the default notification bindings: %w", err)
+	}
+
+	var refs model.NotificationList
+	if strings.TrimSpace(row.Value) != "" {
+		if err := json.Unmarshal([]byte(row.Value), &refs); err != nil {
+			slog.Warn("the stored default notification list cannot be read, treating it as empty", "error", err)
+			return nil, nil
+		}
+	}
+	if len(refs) == 0 {
+		return nil, nil
+	}
+
+	loaded, err := Load(db, map[uint]model.NotificationList{0: refs})
+	if err != nil {
+		return nil, err
+	}
+	return loaded[0], nil
+}
+
+// SaveDefaults replaces the deployment default bindings.
+func SaveDefaults(db *gorm.DB, list model.NotificationList) error {
+	encoded, err := json.Marshal(list)
+	if err != nil {
+		return fmt.Errorf("encode the default notification bindings: %w", err)
+	}
+	row := model.Setting{Key: DefaultsSettingKey, Value: string(encoded)}
+	if err := db.Save(&row).Error; err != nil {
+		return fmt.Errorf("save the default notification bindings: %w", err)
+	}
+	return nil
+}
+
+// LogDelivery appends one delivery attempt to the notification log.
+//
+// A failure to write the log is not reported to the caller: the message has
+// already been sent, and losing its record is worth less than failing a run
+// over it. Errors are truncated to the column size.
+func LogDelivery(db *gorm.DB, entry model.NotificationLog) {
+	if len(entry.Error) > 512 {
+		entry.Error = entry.Error[:512]
+	}
+	if err := db.Create(&entry).Error; err != nil {
+		slog.Error("could not write the notification log", "error", err)
+	}
+}
+
+// maxConcurrentSends bounds the fan-out of one delivery.
+//
+// A bulk run can announce to many channels at once, and several tasks at the
+// same time; an unbounded burst is how a provider decides to rate-limit the
+// run and turn "delivered" into "failed". Four is enough to hide one slow
+// channel behind the others without looking like a flood to anything.
+const maxConcurrentSends = 4
+
+// Deliver sends one message through every binding, at most maxConcurrentSends
+// at a time, and records each attempt.
+//
+// Both the DDNS executor and the certificate manager send through here: the
+// resolution differs (they load their own owner lists) but the sending, the
+// error logging and the log row are the same, and duplicating them is how the
+// two paths would slowly disagree.
+//
+// deadline, when non-zero, caps how long new sends may be started. A bounded
+// fan-out of four with a 15s per-send timeout would otherwise stretch twenty
+// bindings to 75s, far past a run's budget. A send already in flight is
+// allowed to finish: what is skipped is the ones not yet started, each with a
+// SKIPPED row saying why. A caller without a deadline passes time.Time{}.
+func Deliver(db *gorm.DB, sender *notifier.Sender, ownerType string, ownerID uint, bindings []Loaded, msg notifier.Message, deadline time.Time) {
+	if len(bindings) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	limit := make(chan struct{}, maxConcurrentSends)
+	for _, binding := range bindings {
+		limit <- struct{}{}
+		// Checked after acquiring a slot: waiting for one can itself spend
+		// the last of the budget.
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			<-limit
+			owner := ownerID
+			LogDelivery(db, model.NotificationLog{
+				OwnerType:   ownerType,
+				OwnerID:     &owner,
+				Event:       msg.Event,
+				ChannelID:   binding.Channel.ID,
+				ChannelName: binding.Channel.Name,
+				ChannelType: binding.Channel.Type,
+				TemplateID:  binding.Template.ID,
+				Status:      model.NotifyLogSkipped,
+				Error:       "the notification budget for this run ran out",
+			})
+			continue
+		}
+		wg.Add(1)
+		go func(binding Loaded) {
+			defer wg.Done()
+			defer func() { <-limit }()
+			status, sendErr := binding.Send(sender, msg)
+			var reason string
+			if sendErr != nil {
+				reason = sendErr.Error()
+				slog.Error("could not send the notification",
+					"owner_type", ownerType,
+					"owner", ownerID,
+					"channel", binding.Channel.Name,
+					"type", binding.Channel.Type,
+					"error", sendErr,
+				)
+			}
+			// A copy per send: sharing the address of the parameter would
+			// make every row point at the same mutable value.
+			owner := ownerID
+			LogDelivery(db, model.NotificationLog{
+				OwnerType:   ownerType,
+				OwnerID:     &owner,
+				Event:       msg.Event,
+				ChannelID:   binding.Channel.ID,
+				ChannelName: binding.Channel.Name,
+				ChannelType: binding.Channel.Type,
+				TemplateID:  binding.Template.ID,
+				Status:      status,
+				Error:       reason,
+			})
+		}(binding)
+	}
+	wg.Wait()
 }

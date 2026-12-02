@@ -1,12 +1,18 @@
 package notify
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
 	"ddns-by-dnspod/internal/model"
+	"ddns-by-dnspod/internal/notifier"
 )
 
 func testDB(t *testing.T) *gorm.DB {
@@ -16,8 +22,8 @@ func testDB(t *testing.T) *gorm.DB {
 		t.Fatalf("open database: %v", err)
 	}
 	if err := db.AutoMigrate(
-		&model.NotifyChannel{}, &model.NotifyTemplate{},
-		&model.DDNSTask{}, &model.Certificate{},
+		&model.NotifyChannel{}, &model.NotifyTemplate{}, &model.Setting{},
+		&model.DDNSTask{}, &model.Certificate{}, &model.NotificationLog{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -134,5 +140,142 @@ func TestUsageSkipsUnreadableRows(t *testing.T) {
 	}
 	if channels[channel.ID] != 0 || templates[template.ID] != 0 {
 		t.Fatalf("usage = %v / %v, want none", channels, templates)
+	}
+}
+
+// A default is shared by the DDNS and certificate paths, so it may name a
+// template for either event, or none at all to send the built-in message.
+func TestResolveDefaultsAcceptsEitherEventAndNoTemplate(t *testing.T) {
+	db := testDB(t)
+	channel, certificateTemplate := seedChannelAndTemplate(t, db, model.NotifyEventCertificate)
+
+	refs, err := ResolveDefaults(db, []BindingInput{{ChannelID: channel.ID}})
+	if err != nil {
+		t.Fatalf("a default without a template was refused: %v", err)
+	}
+	if len(refs) != 1 || refs[0].TemplateID != 0 {
+		t.Fatalf("refs = %+v, want the channel with no template", refs)
+	}
+
+	if _, err := ResolveDefaults(db, []BindingInput{{
+		ChannelID:  channel.ID,
+		TemplateID: certificateTemplate.ID,
+	}}); err != nil {
+		t.Fatalf("a certificate template was refused as a default: %v", err)
+	}
+}
+
+// The defaults are a third owner: deleting a channel or template they name
+// would stop every notification that falls back to them, with no row left to
+// explain why.
+func TestUsageCountsTheDefaultBindings(t *testing.T) {
+	db := testDB(t)
+	channel, template := seedChannelAndTemplate(t, db, model.NotifyEventDDNS)
+
+	refs, err := ResolveDefaults(db, []BindingInput{{
+		ChannelID:  channel.ID,
+		TemplateID: template.ID,
+	}})
+	if err != nil {
+		t.Fatalf("resolve defaults: %v", err)
+	}
+	if err := SaveDefaults(db, refs); err != nil {
+		t.Fatalf("save defaults: %v", err)
+	}
+
+	channels, templates, err := Usage(db, []uint{channel.ID}, []uint{template.ID})
+	if err != nil {
+		t.Fatalf("usage: %v", err)
+	}
+	if channels[channel.ID] != 1 || templates[template.ID] != 1 {
+		t.Fatalf("usage = %v / %v, want the default binding counted", channels, templates)
+	}
+}
+
+func TestSaveAndLoadDefaultsResolvesTheRows(t *testing.T) {
+	db := testDB(t)
+	channel, template := seedChannelAndTemplate(t, db, model.NotifyEventDDNS)
+
+	refs, err := ResolveDefaults(db, []BindingInput{{
+		ChannelID:  channel.ID,
+		TemplateID: template.ID,
+		Title:      "default title",
+	}})
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if err := SaveDefaults(db, refs); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	loaded, err := LoadDefaults(db)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(loaded) != 1 || loaded[0].Channel.ID != channel.ID ||
+		loaded[0].Template.ID != template.ID || loaded[0].Ref.Title != "default title" {
+		t.Fatalf("loaded = %+v", loaded)
+	}
+
+	// An empty list is stored as an empty array, which reads back as no
+	// defaults rather than as an error.
+	if err := SaveDefaults(db, model.NotificationList{}); err != nil {
+		t.Fatalf("save empty: %v", err)
+	}
+	loaded, err = LoadDefaults(db)
+	if err != nil || len(loaded) != 0 {
+		t.Fatalf("loaded after clearing = %+v, %v", loaded, err)
+	}
+}
+
+// A bounded fan-out must not turn into an unbounded duration: when the run's
+// budget is already spent, no send is started and each skipped channel gets a
+// row explaining why.
+//
+// The hook counts what actually reaches it, and the loopback address is
+// allowed on purpose: without that the sender's private-address guard would
+// reject a regression before it hit the counter, and the test would pass on an
+// implementation that still tried to send.
+func TestDeliverSkipsWhenTheBudgetIsSpent(t *testing.T) {
+	db := testDB(t)
+
+	var hits atomic.Int32
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hook.Close()
+
+	channel := model.NotifyChannel{
+		Name: "hook", Type: model.ChannelWebhook, Enabled: true,
+		Config: `{"url":"` + hook.URL + `"}`,
+	}
+	if err := db.Create(&channel).Error; err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	bindings := []Loaded{{
+		Ref:     model.NotificationRef{ChannelID: channel.ID},
+		Channel: channel,
+	}}
+	sender := notifier.New(nil, notifier.Config{AllowPrivate: []string{"127.0.0.0/8"}})
+	msg := notifier.Message{Event: model.NotifyEventDDNS, Title: "test", Content: "test"}
+
+	Deliver(db, sender, model.NotifyOwnerTask, 7, bindings, msg, time.Now().Add(-time.Second))
+
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("a spent budget must not send, got %d request(s)", got)
+	}
+	var rows []model.NotificationLog
+	if err := db.Find(&rows).Error; err != nil {
+		t.Fatalf("read the log: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("log rows = %d, want one skipped row", len(rows))
+	}
+	if rows[0].Status != model.NotifyLogSkipped || !strings.Contains(rows[0].Error, "budget") {
+		t.Fatalf("row = %+v, want SKIPPED with the budget reason", rows[0])
+	}
+	if rows[0].OwnerID == nil || *rows[0].OwnerID != 7 {
+		t.Fatalf("owner = %v, want 7", rows[0].OwnerID)
 	}
 }

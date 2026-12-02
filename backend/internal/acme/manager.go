@@ -449,7 +449,8 @@ func (m *Manager) writeFailure(cert *model.Certificate, reason string) {
 	slog.Error("certificate issuance failed", "certificate", cert.ID, "name", cert.Name, "reason", reason)
 }
 
-// notify pushes a message through the channels bound to this certificate.
+// notify pushes a message through the channels bound to this certificate, or
+// through the deployment defaults when it has no bindings of its own.
 func (m *Manager) notify(cert *model.Certificate, names []string, status, message string) {
 	title := "Certificate issued"
 	if status == model.CertStatusFAIL {
@@ -475,16 +476,23 @@ func (m *Manager) notify(cert *model.Certificate, names []string, status, messag
 		slog.Error("could not resolve the notification channels", "certificate", cert.ID, "error", err)
 		return
 	}
-	for _, binding := range bindings[cert.ID] {
-		if err := binding.Send(m.sender, msg); err != nil {
-			slog.Error("could not send the notification",
-				"certificate", cert.ID,
-				"channel", binding.Channel.Name,
-				"type", binding.Channel.Type,
-				"error", err,
-			)
+	effective := bindings[cert.ID]
+	if len(effective) == 0 {
+		defaults, err := notify.LoadDefaults(m.store.DB())
+		if err != nil {
+			slog.Error("could not read the default notification bindings", "error", err)
+			return
 		}
+		effective = defaults
 	}
+
+	// The send path is shared with the DDNS executor: bounded fan-out, one
+	// log row per attempt. The manager's own issuance deadline governs here;
+	// there is no separate announcement budget to hand in. If a certificate
+	// ever grows past a handful of channels, the bounded fan-out could stretch
+	// an issuance's announcement - that is when to pass a deadline like the
+	// executor does.
+	notify.Deliver(m.store.DB(), m.sender, model.NotifyOwnerCertificate, cert.ID, effective, msg, time.Time{})
 }
 
 // tryStart marks a certificate as being issued, and reports false when one is

@@ -640,6 +640,11 @@ const notifyBudget = 30 * time.Second
 // every record of that task with it and one alert per record trains people to
 // ignore them. A task keeps its own bindings, so two tasks on the same domain
 // may announce to different channels.
+//
+// A task with no bindings of its own announces through the deployment
+// defaults, which is what makes "tell me about every change" one setting
+// rather than one edit per task. The channels of one task are sent in
+// parallel: a slow one otherwise spends the budget the others need.
 func (e *Executor) notifyRun(results []*Result) {
 	byTask := make(map[uint][]*Result)
 	var taskIDs []uint
@@ -671,31 +676,33 @@ func (e *Executor) notifyRun(results []*Result) {
 		slog.Error("could not resolve the notification channels", "error", err)
 		return
 	}
+	// Read once for the whole pass: the defaults are the same for every task
+	// that has none of its own.
+	defaults, err := notify.LoadDefaults(e.store.DB())
+	if err != nil {
+		slog.Error("could not read the default notification bindings", "error", err)
+	}
+
 	deadline := time.Now().Add(notifyBudget)
 	for _, taskID := range taskIDs {
-		rows := byTask[taskID]
-		if len(bindings[taskID]) == 0 {
-			continue
+		if time.Now().After(deadline) {
+			// No delivery row is written for a task skipped here: the log's
+			// silence means the message was never attempted. Bindings skipped
+			// inside one task do get a SKIPPED row (notify.Deliver), which is
+			// the difference between "reached too late" and "not reached".
+			slog.Warn("the notification budget for this run ran out, skipping the remaining tasks",
+				"task", taskID)
+			break
 		}
-		msg, ok := buildRunMessage(rows)
+		msg, ok := buildRunMessage(byTask[taskID])
 		if !ok {
 			continue
 		}
-		for _, binding := range bindings[taskID] {
-			if time.Now().After(deadline) {
-				slog.Warn("the notification budget for this run ran out, skipping the remaining sends",
-					"task", taskID)
-				return
-			}
-			if err := binding.Send(e.sender, msg); err != nil {
-				slog.Error("could not send the notification",
-					"task", taskID,
-					"channel", binding.Channel.Name,
-					"type", binding.Channel.Type,
-					"error", err,
-				)
-			}
+		effective := bindings[taskID]
+		if len(effective) == 0 {
+			effective = defaults
 		}
+		notify.Deliver(e.store.DB(), e.sender, model.NotifyOwnerTask, taskID, effective, msg, deadline)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"ddns-by-dnspod/internal/config"
+	"ddns-by-dnspod/internal/model"
 	"ddns-by-dnspod/internal/notify"
 	"ddns-by-dnspod/internal/notifier"
 	"ddns-by-dnspod/internal/store"
@@ -22,6 +23,10 @@ import (
 // sendDeadline bounds one failure announcement, the same shape the task
 // announcements get.
 const sendDeadline = 60 * time.Second
+
+// backupTimeout bounds one tick: a VACUUM INTO blocked on a lock held by an
+// external process must not hold the schedule - and Stop() - forever.
+const backupTimeout = 5 * time.Minute
 
 // Scheduler owns the backup schedule. It holds the live store only to read
 // the deployment's default notification bindings when a run fails; the
@@ -69,7 +74,11 @@ func (s *Scheduler) Start() error {
 		slog.Info("retired old snapshots at start-up", "removed", removed)
 	}
 
-	if _, err := s.cron.AddFunc(s.cfg.Schedule, func() { s.Run(context.Background()) }); err != nil {
+	if _, err := s.cron.AddFunc(s.cfg.Schedule, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
+		defer cancel()
+		s.Run(ctx)
+	}); err != nil {
 		return fmt.Errorf("add the backup schedule: %w", err)
 	}
 	s.cron.Start()
@@ -135,11 +144,23 @@ func (s *Scheduler) notifyFailure(err error) {
 		slog.Error("the backup failure cannot be announced: the default bindings do not read", "error", loadErr)
 		return
 	}
+	// Templates only name the ddns/certificate events, and Loaded.Send skips
+	// a template bound to another event. A default binding may well carry a
+	// template; leaving it on would drop exactly the notification that
+	// matters. Send the built-in message through the same channel instead,
+	// keeping the binding's channel, title, tags and headers.
+	builtins := make([]notify.Loaded, 0, len(bindings))
+	for _, binding := range bindings {
+		binding.Template = model.NotifyTemplate{}
+		builtins = append(builtins, binding)
+	}
 	now := time.Now()
-	notify.Deliver(s.st.DB(), s.sender, "backup", 0, bindings, notifier.Message{
+	notify.Deliver(s.st.DB(), s.sender, "backup", 0, builtins, notifier.Message{
 		Title:   "Backup failed",
-		Content: "The scheduled backup of the DDNS database failed: " + err.Error(),
-		Event:   "backup",
-		Time:    now.Format("2006-01-02 15:04:05"),
+		Content: "The scheduled backup of the DDNS database failed; check the server log for details",
+		// The full error stays in the log above: an external channel should
+		// not receive host paths or database internals.
+		Event: "backup",
+		Time:  now.Format("2006-01-02 15:04:05"),
 	}, now.Add(sendDeadline))
 }

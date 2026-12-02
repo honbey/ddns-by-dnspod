@@ -2,8 +2,12 @@ package backup
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -157,6 +161,53 @@ func TestRunAnnouncesAFailureThroughTheDefaults(t *testing.T) {
 	}
 	if rows[0].Status != model.NotifyLogSkipped {
 		t.Fatalf("log row = %+v, want the disabled channel's SKIPPED", rows[0])
+	}
+}
+
+// TestFailureNotificationIgnoresTheTemplateEvent is the regression for a
+// default binding that names a template: templates only name ddns/certificate
+// events, and an event mismatch would otherwise skip the one notification that
+// matters. The built-in message must go out through the same channel.
+func TestFailureNotificationIgnoresTheTemplateEvent(t *testing.T) {
+	var hits atomic.Int32
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hook.Close()
+
+	st, _ := newBackupStore(t)
+	channel := model.NotifyChannel{
+		Name:    "ntfy",
+		Type:    model.ChannelNtfy,
+		Enabled: true,
+		Config:  fmt.Sprintf(`{"server":%q,"topic":"t"}`, hook.URL),
+	}
+	if err := st.DB().Create(&channel).Error; err != nil {
+		t.Fatalf("create the channel: %v", err)
+	}
+	tmpl := model.NotifyTemplate{Name: "custom", Event: model.NotifyEventDDNS, Body: "custom body"}
+	if err := st.DB().Create(&tmpl).Error; err != nil {
+		t.Fatalf("create the template: %v", err)
+	}
+	if err := notify.SaveDefaults(st.DB(), model.NotificationList{{ChannelID: channel.ID, TemplateID: tmpl.ID}}); err != nil {
+		t.Fatalf("save the defaults: %v", err)
+	}
+
+	s := New(st, notifier.New(nil, notifier.Config{AllowPrivate: []string{"127.0.0.0/8"}}),
+		filepath.Join(t.TempDir(), "absent.db"), config.BackupConfig{Dir: t.TempDir()})
+	if err := s.Run(context.Background()); err == nil {
+		t.Fatal("a run without a database to back up must fail")
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("the failure reached the channel %d times, want once", got)
+	}
+	var rows []model.NotificationLog
+	if err := st.DB().Where("owner_type = ?", "backup").Find(&rows).Error; err != nil {
+		t.Fatalf("read the notification log: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Status != model.NotifyLogSent {
+		t.Fatalf("the delivery log = %+v, want one SENT row", rows)
 	}
 }
 

@@ -12,7 +12,7 @@
 | `ddns_history` | 每次变更一行; 保留期 `history.retention_days` |
 | `public_ip_history` | 公网 IP 变更与存活时长 (统计图表的数据源) |
 | `notify_channels` | 通知渠道; ntfy 的密码在 `config` JSON 内, 加密存储 |
-| `notify_templates` | 通知模板 |
+| `notify_templates` | 消息模板 |
 | `notification_log` | 每次投递一行 (含失败原因); 与历史同保留期 |
 | `ip_pool` | 公网 IP 来源 (顺序, 健康字段) |
 | `api_keys` | 对外 API Key |

@@ -64,13 +64,17 @@ export function RecentChanges({ entries, loading }: RecentChangesProps) {
                     </AvatarFallback>
                   </Avatar>
                   <div className='min-w-0 flex-1 space-y-0.5'>
-                    <p className='truncate text-sm font-medium'>{host}</p>
+                    <p className='truncate text-sm font-medium' title={host}>
+                      {host}
+                    </p>
                     <p className='text-muted-foreground truncate text-xs'>
                       {entry.record_type} - {formatTime(entry.created_at)}
                     </p>
                   </div>
                   <div className='shrink-0 space-y-0.5 text-end'>
-                    <p className='truncate font-mono text-xs'>{entry.new_ip || '-'}</p>
+                    <p className='truncate font-mono text-xs' title={entry.new_ip || undefined}>
+                      {entry.new_ip || '-'}
+                    </p>
                     <Badge variant={statusVariant(entry.status)}>{entry.status}</Badge>
                   </div>
                 </li>

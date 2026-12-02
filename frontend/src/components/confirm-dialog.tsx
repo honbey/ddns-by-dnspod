@@ -52,10 +52,11 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         </AlertDialogHeader>
         {children}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={isLoading}>
+          <AlertDialogCancel className='h-8 px-3' disabled={isLoading}>
             {cancelBtnText ?? t('common.cancel')}
           </AlertDialogCancel>
           <Button
+            size='sm'
             type={form ? 'submit' : 'button'}
             form={form}
             onClick={handleConfirm}

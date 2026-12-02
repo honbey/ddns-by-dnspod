@@ -21,7 +21,10 @@ export function useIPHistoryColumns(): ColumnDef<IPHistory>[] {
       accessorFn: (change) => change.created_at,
       header: () => <div className='text-sm font-medium'>{t('history.timeColumn')}</div>,
       cell: ({ row }) => (
-        <span className='block max-w-40 truncate text-sm'>
+        <span
+          className='block max-w-40 truncate text-sm'
+          title={formatTime(row.original.created_at)}
+        >
           {formatTime(row.original.created_at)}
         </span>
       ),
@@ -45,7 +48,9 @@ export function useIPHistoryColumns(): ColumnDef<IPHistory>[] {
       accessorFn: (change) => change.ip,
       header: () => <div className='text-sm font-medium'>{t('history.ipColumn')}</div>,
       cell: ({ row }) => (
-        <span className='block max-w-48 truncate font-mono text-sm'>{row.original.ip}</span>
+        <span className='block max-w-48 truncate font-mono text-sm' title={row.original.ip}>
+          {row.original.ip}
+        </span>
       ),
       enableSorting: false,
     },

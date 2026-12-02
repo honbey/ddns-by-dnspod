@@ -59,7 +59,7 @@ export function TemplatesTable({ data, loading, actions }: TemplatesTableProps) 
   return (
     <div className='flex flex-1 flex-col gap-4'>
       <DataTableToolbar table={table} searchPlaceholder={t('table.filter')} filters={[]} />
-      <div className='overflow-x-auto rounded-md border'>
+      <div className='overflow-hidden rounded-md border'>
         <Table>
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (

@@ -111,7 +111,7 @@ export function ChannelsTable({
           },
         ]}
       />
-      <div className='overflow-x-auto rounded-md border'>
+      <div className='overflow-hidden rounded-md border'>
         <Table>
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (

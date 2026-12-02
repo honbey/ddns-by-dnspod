@@ -83,7 +83,11 @@ function useIPSourceColumns(actions: IPSourceRowActions, order: IPSource[]): Col
         id: 'name',
         accessorFn: (source) => source.name,
         header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.name')} />,
-        cell: ({ row }) => <span className='block truncate font-medium'>{row.original.name}</span>,
+        cell: ({ row }) => (
+          <span className='block truncate font-medium' title={row.original.name}>
+            {row.original.name}
+          </span>
+        ),
         enableHiding: false,
       },
       {
@@ -93,7 +97,9 @@ function useIPSourceColumns(actions: IPSourceRowActions, order: IPSource[]): Col
           <DataTableColumnHeader column={column} title={t('ipPool.urlLabel')} />
         ),
         cell: ({ row }) => (
-          <span className='block max-w-64 truncate font-mono text-xs'>{row.original.url}</span>
+          <span className='block max-w-64 truncate font-mono text-xs' title={row.original.url}>
+            {row.original.url}
+          </span>
         ),
       },
       {
@@ -118,7 +124,9 @@ function useIPSourceColumns(actions: IPSourceRowActions, order: IPSource[]): Col
         ),
         cell: ({ row }) =>
           row.original.path ? (
-            <span className='block max-w-32 truncate font-mono text-xs'>{row.original.path}</span>
+            <span className='block max-w-32 truncate font-mono text-xs' title={row.original.path}>
+              {row.original.path}
+            </span>
           ) : (
             <span className='text-muted-foreground text-xs'>{t('ipPool.pathText')}</span>
           ),
@@ -168,7 +176,10 @@ function useIPSourceColumns(actions: IPSourceRowActions, order: IPSource[]): Col
           <DataTableColumnHeader column={column} title={t('ipPool.commentLabel')} />
         ),
         cell: ({ row }) => (
-          <span className='text-muted-foreground block max-w-40 truncate text-xs'>
+          <span
+            className='text-muted-foreground block max-w-40 truncate text-xs'
+            title={row.original.comment || undefined}
+          >
             {row.original.comment || '-'}
           </span>
         ),
@@ -180,14 +191,14 @@ function useIPSourceColumns(actions: IPSourceRowActions, order: IPSource[]): Col
           const source = row.original
           const position = order.findIndex((item) => item.id === source.id)
           return (
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <Button variant='ghost' className='h-8 w-8 p-0'>
+                <Button variant='ghost' size='icon' className='size-8'>
                   <MoreHorizontal className='size-4' />
                   <span className='sr-only'>{t('common.openMenu')}</span>
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align='end'>
+              <DropdownMenuContent align='end' className='w-44'>
                 <DropdownMenuItem onClick={() => actions.onTest(source)}>
                   <Send />
                   {t('ipPool.test')}
@@ -307,7 +318,7 @@ export function IPSourceTable({ data, loading, actions, onBulkDelete }: IPSource
           </Button>
         ) : undefined}
       </DataTableToolbar>
-      <div className='overflow-x-auto rounded-md border'>
+      <div className='overflow-hidden rounded-md border'>
         <Table>
           <TableHeader>
             {table.getHeaderGroups().map((group) => (

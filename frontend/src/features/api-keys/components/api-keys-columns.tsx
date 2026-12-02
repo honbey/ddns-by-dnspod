@@ -74,7 +74,7 @@ export function useApiKeysColumns(
       accessorFn: (key) => key.name,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.name')} />,
       cell: ({ row }) => (
-        <div className='truncate font-medium' title={`${row.original.key_prefix}...`}>
+        <div className='truncate font-medium' title={row.original.name}>
           {row.original.name}
         </div>
       ),
@@ -86,17 +86,27 @@ export function useApiKeysColumns(
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('apiKeys.scopeColumn')} />
       ),
-      cell: ({ row }) => <span className='block truncate text-sm'>{keyScope(row.original)}</span>,
+      cell: ({ row }) => {
+        const scope = keyScope(row.original)
+        return (
+          <span className='block truncate text-sm' title={scope}>
+            {scope}
+          </span>
+        )
+      },
     },
     {
       id: 'account_id',
       accessorFn: (key) => accountNames.get(key.account_id) ?? `#${key.account_id}`,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.account')} />,
-      cell: ({ row }) => (
-        <span className='text-muted-foreground block truncate text-sm'>
-          {accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const account = accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`
+        return (
+          <span className='text-muted-foreground block truncate text-sm' title={account}>
+            {account}
+          </span>
+        )
+      },
       meta: { className: 'w-32' },
     },
     {

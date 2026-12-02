@@ -27,7 +27,11 @@ export function useTemplatesColumns(actions: TemplateRowActions): ColumnDef<Noti
       id: 'name',
       accessorFn: (template) => template.name,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.name')} />,
-      cell: ({ row }) => <span className='block truncate font-medium'>{row.original.name}</span>,
+      cell: ({ row }) => (
+        <span className='block truncate font-medium' title={row.original.name}>
+          {row.original.name}
+        </span>
+      ),
       enableHiding: false,
     },
     {
@@ -56,21 +60,21 @@ export function useTemplatesColumns(actions: TemplateRowActions): ColumnDef<Noti
     {
       id: 'actions',
       cell: ({ row }) => (
-        <DropdownMenu>
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <Button variant='ghost' className='size-8 p-0'>
+            <Button variant='ghost' size='icon' className='size-8'>
               <span className='sr-only'>{t('common.openMenu')}</span>
               <MoreHorizontal className='size-4' />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align='end'>
+          <DropdownMenuContent align='end' className='w-44'>
             <DropdownMenuItem onClick={() => actions.onEdit(row.original)}>
-              <Pencil className='size-4' />
+              <Pencil />
               {t('common.edit')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant='destructive' onClick={() => actions.onDelete(row.original)}>
-              <Trash2 className='size-4' />
+              <Trash2 />
               {t('common.delete')}
             </DropdownMenuItem>
           </DropdownMenuContent>

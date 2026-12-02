@@ -35,7 +35,10 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
         <DataTableColumnHeader column={column} title={t('history.timeColumn')} />
       ),
       cell: ({ row }) => (
-        <span className='block max-w-40 truncate text-sm'>
+        <span
+          className='block max-w-40 truncate text-sm'
+          title={formatTime(row.original.created_at)}
+        >
           {formatTime(row.original.created_at)}
         </span>
       ),
@@ -55,7 +58,9 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
         return (
           <div className='min-w-0'>
             <div className='flex items-center gap-1.5'>
-              <span className='truncate font-medium'>{hostOf(entry)}</span>
+              <span className='truncate font-medium' title={hostOf(entry)}>
+                {hostOf(entry)}
+              </span>
               {detail && entry.status === 'FAIL' ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -131,9 +136,13 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
               : undefined
           }
         >
-          <span className='text-muted-foreground truncate'>{row.original.old_ip || '-'}</span>
+          <span className='text-muted-foreground truncate' title={row.original.old_ip || undefined}>
+            {row.original.old_ip || '-'}
+          </span>
           <ArrowRight aria-hidden='true' className='size-3 shrink-0' />
-          <span className='truncate'>{row.original.new_ip || '-'}</span>
+          <span className='truncate' title={row.original.new_ip || undefined}>
+            {row.original.new_ip || '-'}
+          </span>
         </div>
       ),
       enableSorting: false,

@@ -40,10 +40,12 @@ export function formatTime(value?: string | null): string {
 export function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
   switch (status) {
     case 'OK':
+    case 'SENT':
       return 'default'
     case 'FAIL':
       return 'destructive'
     case 'SKIP':
+    case 'SKIPPED':
     case 'RUNNING':
       return 'secondary'
     default:

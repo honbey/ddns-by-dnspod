@@ -60,7 +60,9 @@ export function useRecordsColumns(actions: RecordRowActions): ColumnDef<DnsRecor
       accessorFn: (record) => record.sub_domain,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.host')} />,
       cell: ({ row }) => (
-        <span className='block truncate font-medium'>{row.original.sub_domain}</span>
+        <span className='block truncate font-medium' title={row.original.sub_domain}>
+          {row.original.sub_domain}
+        </span>
       ),
       enableHiding: false,
     },
@@ -83,7 +85,9 @@ export function useRecordsColumns(actions: RecordRowActions): ColumnDef<DnsRecor
         <DataTableColumnHeader column={column} title={t('records.valueColumn')} />
       ),
       cell: ({ row }) => (
-        <span className='block max-w-64 truncate font-mono text-xs'>{row.original.value}</span>
+        <span className='block max-w-64 truncate font-mono text-xs' title={row.original.value}>
+          {row.original.value}
+        </span>
       ),
     },
     {
@@ -91,7 +95,9 @@ export function useRecordsColumns(actions: RecordRowActions): ColumnDef<DnsRecor
       accessorFn: (record) => record.line,
       header: () => <div className='text-sm font-medium'>{t('ui.line')}</div>,
       cell: ({ row }) => (
-        <span className='text-muted-foreground block truncate text-sm'>{row.original.line}</span>
+        <span className='text-muted-foreground block truncate text-sm' title={row.original.line}>
+          {row.original.line}
+        </span>
       ),
       enableSorting: false,
       meta: { className: 'w-32' },

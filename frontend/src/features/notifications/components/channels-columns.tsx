@@ -58,7 +58,11 @@ export function useChannelsColumns(actions: ChannelRowActions): ColumnDef<Notify
       id: 'name',
       accessorFn: (channel) => channel.name,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.name')} />,
-      cell: ({ row }) => <span className='block truncate font-medium'>{row.original.name}</span>,
+      cell: ({ row }) => (
+        <span className='block truncate font-medium' title={row.original.name}>
+          {row.original.name}
+        </span>
+      ),
       enableHiding: false,
     },
     {
@@ -84,10 +88,17 @@ export function useChannelsColumns(actions: ChannelRowActions): ColumnDef<Notify
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('notifications.serverColumn')} />
       ),
-      cell: ({ row }) => (
-        <span className='block truncate font-mono text-xs'>{channelTarget(row.original)}</span>
-      ),
-      meta: { className: 'w-1/2' },
+      cell: ({ row }) => {
+        // The column is deliberately narrow: a long server URL is clipped with
+        // an ellipsis, and the full address is available on hover.
+        const target = channelTarget(row.original)
+        return (
+          <span className='block max-w-64 truncate font-mono text-xs' title={target}>
+            {target}
+          </span>
+        )
+      },
+      meta: { className: 'w-72' },
     },
     {
       id: 'updated_at',

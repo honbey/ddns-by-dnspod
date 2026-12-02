@@ -62,7 +62,9 @@ export function useAccountsColumns(actions: AccountRowActions): ColumnDef<Accoun
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.name')} />,
       cell: ({ row }) => (
         <div className='flex items-center gap-2'>
-          <span className='truncate font-medium'>{row.original.name}</span>
+          <span className='truncate font-medium' title={row.original.name}>
+            {row.original.name}
+          </span>
           {row.original.is_default ? (
             <Badge variant='secondary'>{t('common.isDefault')}</Badge>
           ) : null}
@@ -75,7 +77,9 @@ export function useAccountsColumns(actions: AccountRowActions): ColumnDef<Accoun
       accessorFn: (account) => account.secret_id,
       header: ({ column }) => <DataTableColumnHeader column={column} title='SecretId' />,
       cell: ({ row }) => (
-        <span className='block truncate font-mono text-xs'>{row.original.secret_id}</span>
+        <span className='block truncate font-mono text-xs' title={row.original.secret_id}>
+          {row.original.secret_id}
+        </span>
       ),
     },
     {

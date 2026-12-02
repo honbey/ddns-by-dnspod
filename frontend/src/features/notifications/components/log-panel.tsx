@@ -2,9 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ContentSection } from '@/features/settings/components/content-section'
-import { formatTime } from '@/lib/format'
+import { formatTime, statusVariant } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -15,13 +16,6 @@ import {
 } from '@/components/ui/table'
 import { ErrorState } from '@/components/error-state'
 import { listNotificationLog } from '../api'
-
-/** Badge colour per delivery status. */
-const statusVariant = (status: string) => {
-  if (status === 'SENT') return 'secondary' as const
-  if (status === 'FAIL') return 'destructive' as const
-  return 'outline' as const
-}
 
 /**
  * The attempts the last runs made, newest first.
@@ -55,7 +49,7 @@ export function LogPanel() {
       {query.isError ? (
         <ErrorState onRetry={() => void query.refetch()} />
       ) : (
-        <div className='overflow-x-auto rounded-md border'>
+        <div className='overflow-hidden rounded-md border'>
           <Table>
             <TableHeader>
               <TableRow>
@@ -67,7 +61,17 @@ export function LogPanel() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.length === 0 ? (
+              {query.isPending ? (
+                Array.from({ length: 3 }, (_, index) => (
+                  <TableRow key={index}>
+                    {Array.from({ length: 5 }, (_, cell) => (
+                      <TableCell key={cell}>
+                        <Skeleton className='h-5 w-full' />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              ) : rows.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={5} className='text-muted-foreground h-24 text-center'>
                     {t('notifyLog.empty')}
@@ -89,7 +93,9 @@ export function LogPanel() {
                             : entry.owner_type}
                     </TableCell>
                     <TableCell>
-                      <span className='block truncate font-medium'>{entry.channel_name}</span>
+                      <span className='block truncate font-medium' title={entry.channel_name}>
+                        {entry.channel_name}
+                      </span>
                       <span className='text-muted-foreground font-mono text-xs'>
                         {entry.channel_type}
                       </span>

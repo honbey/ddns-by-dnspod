@@ -75,7 +75,9 @@ export function useCertificatesColumns(
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.name')} />,
       cell: ({ row }) => (
         <div className='min-w-0 space-y-0.5'>
-          <div className='truncate font-medium'>{row.original.name}</div>
+          <div className='truncate font-medium' title={row.original.name}>
+            {row.original.name}
+          </div>
           <div
             className='text-muted-foreground truncate text-xs'
             title={row.original.domains.join(', ')}
@@ -91,7 +93,10 @@ export function useCertificatesColumns(
       accessorFn: (cert) => accountNames.get(cert.account_id) ?? `#${cert.account_id}`,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.account')} />,
       cell: ({ row }) => (
-        <span className='text-muted-foreground block truncate text-sm'>
+        <span
+          className='text-muted-foreground block truncate text-sm'
+          title={accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
+        >
           {accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
         </span>
       ),
@@ -119,13 +124,16 @@ export function useCertificatesColumns(
     {
       id: 'renew_cron',
       header: () => <div className='text-sm font-medium'>{t('certificates.renewCronLabel')}</div>,
-      cell: ({ row }) => (
-        <span className='text-muted-foreground block truncate text-sm'>
-          {row.original.renew_cron
-            ? describeCron(row.original.renew_cron, t)
-            : t('certificates.renewManual')}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const label = row.original.renew_cron
+          ? describeCron(row.original.renew_cron, t)
+          : t('certificates.renewManual')
+        return (
+          <span className='text-muted-foreground block truncate text-sm' title={label}>
+            {label}
+          </span>
+        )
+      },
       enableSorting: false,
       meta: { className: 'w-32' },
     },

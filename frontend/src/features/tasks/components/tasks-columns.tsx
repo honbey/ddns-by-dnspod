@@ -65,8 +65,13 @@ export function useTasksColumns(
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.host')} />,
       cell: ({ row }) => (
         <div className='min-w-0'>
-          <div className='truncate font-medium'>{primaryHost(row.original)}</div>
-          <div className='text-muted-foreground truncate text-xs'>
+          <div className='truncate font-medium' title={primaryHost(row.original)}>
+            {primaryHost(row.original)}
+          </div>
+          <div
+            className='text-muted-foreground truncate text-xs'
+            title={`${row.original.hosts.join(', ')}, ${row.original.record_line || t('ui.defaultLine')}`}
+          >
             {row.original.hosts.join(', ')}, {row.original.record_line || t('ui.defaultLine')}
           </div>
         </div>
@@ -90,7 +95,10 @@ export function useTasksColumns(
       accessorFn: (task) => accountNames.get(task.account_id) ?? `#${task.account_id}`,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.account')} />,
       cell: ({ row }) => (
-        <span className='text-muted-foreground block truncate text-sm'>
+        <span
+          className='text-muted-foreground block truncate text-sm'
+          title={accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
+        >
           {accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
         </span>
       ),
@@ -101,7 +109,9 @@ export function useTasksColumns(
       header: () => <div className='text-sm font-medium'>{t('tasks.addressColumn')}</div>,
       cell: ({ row }) => (
         <div className='min-w-0'>
-          <div className='truncate font-mono text-xs'>{row.original.current_ip || '-'}</div>
+          <div className='truncate font-mono text-xs' title={row.original.current_ip || undefined}>
+            {row.original.current_ip || '-'}
+          </div>
           {row.original.ip_since ? (
             <div className='text-muted-foreground truncate text-xs'>
               {t('ui.duration', {

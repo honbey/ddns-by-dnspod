@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/go-gormigrate/gormigrate/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -84,7 +85,7 @@ func dsnFor(dbPath string) string {
 	return fmt.Sprintf("%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)", dbPath)
 }
 
-// New opens the database, loads the key and runs auto migration
+// New opens the database, loads the key and runs the versioned schema migrations
 func New(cfg *config.Config) (*Store, error) {
 	dbPath := cfg.Database.Path
 	if dbPath == "" {
@@ -141,34 +142,16 @@ func New(cfg *config.Config) (*Store, error) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 
-	// The legacy shape is repaired before AutoMigrate: the old NOT NULL
-	// sub_domain column would make every new insert fail otherwise, and the
-	// migrator would rather rebuild tables than reason about it.
-	if err := migrateLegacyTaskHosts(db); err != nil {
-		return nil, fmt.Errorf("migrate the legacy task hosts: %w", err)
-	}
-
-	if err := db.AutoMigrate(
-		&model.Account{},
-		&model.DDNSTask{},
-		&model.DDNSHistory{},
-		&model.PublicIPHistory{},
-		&model.NotifyChannel{},
-		&model.NotifyTemplate{},
-		&model.NotificationLog{},
-		&model.IPSource{},
-		&model.APIKey{},
-		&model.Certificate{},
-		&model.Setting{},
-	); err != nil {
+	// Each step applies once and records itself, so a database can be told
+	// which schema it is on and no step ever runs twice. Migrations run
+	// outside a transaction: the task-hosts step toggles the foreign_keys
+	// pragma, and SQLite ignores a pragma set inside a transaction.
+	mig := gormigrate.New(db, &gormigrate.Options{
+		TableName:                   "schema_migrations",
+		ValidateUnknownMigrations:   true,
+	}, schemaMigrations(cfg.LegacyIPSources))
+	if err := mig.Migrate(); err != nil {
 		return nil, fmt.Errorf("migrate database: %w", err)
-	}
-
-	// Tables this build dropped still hold data worth keeping; each step moves
-	// one into its replacement and removes the shell. Runs after AutoMigrate so
-	// the targets exist, and is a no-op on an already migrated database.
-	if err := migrateDeploymentTables(db, cfg.LegacyIPSources); err != nil {
-		return nil, fmt.Errorf("migrate the deployment tables: %w", err)
 	}
 
 	s := &Store{db: db, enc: enc, stopCleanup: make(chan struct{})}

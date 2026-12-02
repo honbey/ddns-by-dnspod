@@ -3,12 +3,55 @@ package store
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
 	"ddns-by-dnspod/internal/config"
 	"ddns-by-dnspod/internal/model"
 )
+
+// allMigrationIDs is the full versioned list, in application order.
+var allMigrationIDs = []string{
+	"0001_baseline",
+	"0002_task_sub_domain_to_hosts",
+	"0003_ip_pool_to_ip_sources",
+	"0004_public_ip_changes_to_history",
+	"0005_notify_bindings_to_json",
+	"0006_acme_accounts_to_settings",
+}
+
+// wantAllMigrations checks the migration table holds exactly the full list:
+// every step applied once, none missing, none duplicated.
+func wantAllMigrations(t *testing.T, st *Store) {
+	t.Helper()
+	var rows []string
+	if err := st.DB().Table("schema_migrations").Pluck("id", &rows).Error; err != nil {
+		t.Fatalf("read the migration table: %v", err)
+	}
+	sort.Strings(rows)
+	want := append([]string(nil), allMigrationIDs...)
+	sort.Strings(want)
+	if len(rows) != len(want) {
+		t.Fatalf("the migration table has %d rows (%v), want the full list", len(rows), rows)
+	}
+	for i := range want {
+		if rows[i] != want[i] {
+			t.Fatalf("the migration table holds %v, want %v", rows, want)
+		}
+	}
+}
+
+// forgetMigrations deletes the recorded steps, which is what distinguishes a
+// real pre-versioning database from one this build already ran: it has no
+// schema_migrations rows at all, so the restored legacy shape is found by the
+// guards instead of skipped as already done.
+func forgetMigrations(t *testing.T, st *Store) {
+	t.Helper()
+	if err := st.DB().Exec("DELETE FROM schema_migrations").Error; err != nil {
+		t.Fatalf("clear the migration records: %v", err)
+	}
+}
 
 // A database from before tasks owned several hosts has one sub_domain column
 // and no hosts one. AutoMigrate only adds columns, so the migration has to copy
@@ -50,6 +93,7 @@ func TestMigrateLegacyTaskHosts(t *testing.T) {
 			t.Fatalf("restore the legacy column: %v", err)
 		}
 	}
+	forgetMigrations(t, first)
 	if err := first.Close(); err != nil {
 		t.Fatalf("close the seeded database: %v", err)
 	}
@@ -96,6 +140,8 @@ func TestMigrateLegacyTaskHosts(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("tasks = %d, want 2", count)
 	}
+
+	wantAllMigrations(t, st)
 }
 
 // A deployment upgraded from the previous schema keeps its data: the settings
@@ -141,6 +187,7 @@ func TestMigrateDeploymentTables(t *testing.T) {
 			t.Fatalf("restore a legacy table: %v", err)
 		}
 	}
+	forgetMigrations(t, first)
 	if err := first.Close(); err != nil {
 		t.Fatalf("close seeded database: %v", err)
 	}
@@ -208,6 +255,8 @@ func TestMigrateDeploymentTables(t *testing.T) {
 	if sourceCount != 1 {
 		t.Fatalf("sources after a second run = %d, want 1", sourceCount)
 	}
+
+	wantAllMigrations(t, st)
 }
 
 func itoaU(n uint) string {
@@ -314,4 +363,142 @@ func TestMigrateFallsBackToConfiguredIPSourcesOnCorruptPool(t *testing.T) {
 	if err := st.DB().Where("key = ?", "ipdetect.pool").First(&row).Error; err != nil {
 		t.Fatalf("the corrupt key was dropped: %v", err)
 	}
+}
+
+// A database this build created for the first time arrives at the current
+// schema in one baseline step, records every version, and records none of
+// them twice on a later start.
+func TestMigrateFreshDatabase(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{
+		Database: config.DatabaseConfig{Path: filepath.Join(dir, "fresh.db")},
+		Crypto:   config.CryptoConfig{KeyFile: filepath.Join(dir, "secret.key")},
+	}
+
+	st, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	tables := []string{
+		"accounts", "ddns_tasks", "ddns_history", "public_ip_history",
+		"notify_channels", "notify_templates", "notification_log",
+		"ip_pool", "api_keys", "certificates", "settings", "schema_migrations",
+	}
+	for _, table := range tables {
+		if !st.DB().Migrator().HasTable(table) {
+			t.Errorf("table %s missing on a fresh database", table)
+		}
+	}
+	if st.DB().Migrator().HasColumn(&model.DDNSTask{}, "sub_domain") {
+		t.Error("the fresh database still has the dropped sub_domain column")
+	}
+	if !st.DB().Migrator().HasColumn(&model.DDNSTask{}, "hosts") {
+		t.Error("the fresh database is missing the hosts column")
+	}
+	wantAllMigrations(t, st)
+
+	// A later start applies nothing new.
+	if err := st.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	again, err := New(cfg)
+	if err != nil {
+		t.Fatalf("the second New: %v", err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	wantAllMigrations(t, again)
+}
+
+// A database that has every trace of an old build at once - the legacy task
+// column, the dropped tables, the old pool setting - comes up on the current
+// schema with its data moved, in one start.
+func TestMigrateCombinedLegacy(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{
+		Database: config.DatabaseConfig{Path: filepath.Join(dir, "legacy.db")},
+		Crypto:   config.CryptoConfig{KeyFile: filepath.Join(dir, "secret.key")},
+	}
+
+	first, err := New(cfg)
+	if err != nil {
+		t.Fatalf("seed database: %v", err)
+	}
+	account := model.Account{Name: "acc", SecretID: "id", SecretKey: "key"}
+	if err := first.DB().Create(&account).Error; err != nil {
+		t.Fatalf("create account: %v", err)
+	}
+	task := model.DDNSTask{
+		AccountID: account.ID, Domain: "example.com", Hosts: model.HostList{"www"},
+		RecordType: "A", RecordLine: "默认", CronExpr: "*/5 * * * *",
+	}
+	if err := first.DB().Create(&task).Error; err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	legacy := []string{
+		`ALTER TABLE ddns_tasks ADD COLUMN sub_domain text NOT NULL DEFAULT "@"`,
+		`UPDATE ddns_tasks SET sub_domain = "www", hosts = NULL`,
+		`INSERT INTO settings (key, value) VALUES ('ipdetect.pool', '{"v4":[{"url":"https://v4.example.com/ip","path":["data","ip"]}],"v6":[]}')`,
+		`CREATE TABLE public_ip_changes (id integer primary key, family text, old_ip text, new_ip text not null, duration_sec integer, created_at datetime)`,
+		`INSERT INTO public_ip_changes (family, old_ip, new_ip, duration_sec, created_at) VALUES ('v4', '', '1.1.1.1', NULL, '2026-01-01T00:00:00Z')`,
+		`CREATE TABLE notify_bindings (id integer primary key, owner_type text, owner_id integer, channel_id integer, template_id integer, title text, tags text, headers text)`,
+		`CREATE TABLE acme_accounts (id integer primary key, directory text, email text, key text, key_hint text, account_url text)`,
+		`INSERT INTO acme_accounts (directory, email, key, key_hint, account_url) VALUES ('https://ca.example/dir', 'ops@example.com', 'enc-key', 'hint', 'https://ca.example/acct/1')`,
+	}
+	for _, stmt := range legacy {
+		if err := first.DB().Exec(stmt).Error; err != nil {
+			t.Fatalf("restore a legacy trace: %v", err)
+		}
+	}
+	forgetMigrations(t, first)
+	if err := first.Close(); err != nil {
+		t.Fatalf("close the seeded database: %v", err)
+	}
+
+	st, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	if st.DB().Migrator().HasColumn(&model.DDNSTask{}, "sub_domain") {
+		t.Error("sub_domain survived the combined upgrade")
+	}
+	var migrated model.DDNSTask
+	if err := st.DB().First(&migrated, task.ID).Error; err != nil {
+		t.Fatalf("load the migrated task: %v", err)
+	}
+	if len(migrated.Hosts) != 1 || migrated.Hosts[0] != "www" {
+		t.Fatalf("hosts = %v, want [www]", migrated.Hosts)
+	}
+	for _, table := range []string{"public_ip_changes", "notify_bindings", "acme_accounts"} {
+		if st.DB().Migrator().HasTable(table) {
+			t.Errorf("legacy table %s survived the combined upgrade", table)
+		}
+	}
+	var sourceCount, periodCount int64
+	if err := st.DB().Model(&model.IPSource{}).Count(&sourceCount).Error; err != nil {
+		t.Fatalf("count sources: %v", err)
+	}
+	if err := st.DB().Model(&model.PublicIPHistory{}).Count(&periodCount).Error; err != nil {
+		t.Fatalf("count periods: %v", err)
+	}
+	if sourceCount != 1 {
+		t.Errorf("sources = %d, want the migrated pool source", sourceCount)
+	}
+	if periodCount != 1 {
+		t.Errorf("periods = %d, want the migrated change", periodCount)
+	}
+	if _, found, _ := st.Setting(t.Context(), "ipdetect.pool"); found {
+		t.Error("the ipdetect.pool setting survived the combined upgrade")
+	}
+	raw, found, err := st.Setting(t.Context(), AcmeAccountSettingKey)
+	if err != nil || !found {
+		t.Fatalf("ACME account setting: found=%v err=%v", found, err)
+	}
+	if !contains(raw, "enc-key") {
+		t.Fatalf("ACME account setting = %s, want the migrated key", raw)
+	}
+	wantAllMigrations(t, st)
 }

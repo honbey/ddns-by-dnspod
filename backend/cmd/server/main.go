@@ -207,6 +207,13 @@ func main() {
 		}
 	}()
 
+	// The database remembers which build last migrated it. A build older than
+	// the one that did so refuses to run, rather than writing to a schema it
+	// does not know.
+	if err := st.CheckAppVersion(context.Background(), config.Version); err != nil {
+		fatal("this build is too old for the database", err)
+	}
+
 	// Import credentials from env vars on first run
 	bootstrap(st)
 

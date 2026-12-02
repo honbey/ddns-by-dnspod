@@ -8,11 +8,86 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-gormigrate/gormigrate/v2"
 	"gorm.io/gorm"
 
 	"ddns-by-dnspod/internal/config"
 	"ddns-by-dnspod/internal/model"
 )
+
+// schemaMigrations is the versioned list of schema changes, applied by
+// gormigrate at startup. Every step runs at most once and records its id in
+// the schema_migrations table, so a database can be told which steps it has
+// been through and a build never re-runs one it already made.
+//
+// The rules for changing the schema:
+//   - a change gets a new entry with a higher id; an entry that has been
+//     applied to any database is never edited, only superseded;
+//   - steps are one-way: there are no rollback functions, the same way the
+//     guards they call are one-way. Reverting a released step is a new step;
+//   - a step must stay a no-op on a database that already has its effect, so
+//     a crash between the step and its record, or a step whose guard no longer
+//     matches, cannot corrupt what it already did.
+//
+// 0001 is the baseline: it is the AutoMigrate this build started with, which
+// makes a fresh database arrive at the current schema in one step. On a
+// database that predates it, the same call only converges the schema - the
+// data moves are 0002 through 0006, each guarded by the trace of the old
+// shape it removes.
+func schemaMigrations(legacy []config.LegacyIPSource) []*gormigrate.Migration {
+	return []*gormigrate.Migration{
+		{
+			ID: "0001_baseline",
+			Migrate: func(db *gorm.DB) error {
+				return db.AutoMigrate(
+					&model.Account{},
+					&model.DDNSTask{},
+					&model.DDNSHistory{},
+					&model.PublicIPHistory{},
+					&model.NotifyChannel{},
+					&model.NotifyTemplate{},
+					&model.NotificationLog{},
+					&model.IPSource{},
+					&model.APIKey{},
+					&model.Certificate{},
+					&model.Setting{},
+				)
+			},
+		},
+		{
+			// The old NOT NULL sub_domain would make every new task insert fail,
+			// so it runs after the baseline has given the table its hosts column.
+			ID: "0002_task_sub_domain_to_hosts",
+			Migrate: func(db *gorm.DB) error {
+				return migrateLegacyTaskHosts(db)
+			},
+		},
+		{
+			ID: "0003_ip_pool_to_ip_sources",
+			Migrate: func(db *gorm.DB) error {
+				return migrateIPPoolSetting(db, legacy)
+			},
+		},
+		{
+			ID: "0004_public_ip_changes_to_history",
+			Migrate: func(db *gorm.DB) error {
+				return migratePublicIPHistory(db)
+			},
+		},
+		{
+			ID: "0005_notify_bindings_to_json",
+			Migrate: func(db *gorm.DB) error {
+				return migrateNotifyBindings(db)
+			},
+		},
+		{
+			ID: "0006_acme_accounts_to_settings",
+			Migrate: func(db *gorm.DB) error {
+				return migrateACMEAccounts(db)
+			},
+		},
+	}
+}
 
 // migrateDeploymentTables moves the data of the tables this build no longer
 // has into their replacements, and drops the empty shells. Each step is

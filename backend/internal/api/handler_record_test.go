@@ -223,7 +223,7 @@ func TestCreateRecordRequiresAHost(t *testing.T) {
 func TestBatchCreateRefusesAnItemWithoutAHost(t *testing.T) {
 	srv, cfg := newTestServer(t)
 
-	const want = "this error applies to every item: sub_domain, record_type and value are required"
+	const want = "each item requires sub_domain, record_type and value"
 	cases := []struct {
 		name string
 		item map[string]any

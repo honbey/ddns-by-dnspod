@@ -92,6 +92,7 @@ export const en: typeof zh = {
     none: 'none',
     more: 'More',
     sidebar: 'Sidebar',
+    breadcrumb: 'Breadcrumb',
     sidebarMobileHint: 'Displays the mobile sidebar.',
     toggleSidebar: 'Toggle sidebar',
     commandPalette: 'Command palette',
@@ -502,8 +503,6 @@ export const en: typeof zh = {
     createKey: 'Create API key',
   },
   notifications: {
-    pageSubtitle:
-      'Manage notification channels, message templates, default bindings and the delivery log.',
     tabsAria: 'Notification settings',
     tabChannels: 'Channels',
     tabTemplates: 'Message templates',
@@ -511,8 +510,6 @@ export const en: typeof zh = {
     tabLog: 'Delivery log',
     lastTestColumn: 'Last test',
     neverTested: 'Not tested',
-    channelsTitle: 'Channels',
-    templatesTitle: 'Message templates',
     addressPlaceholder: 'https://hooks.example.com/ddns',
     sendTest: 'Send test',
     subtitle:
@@ -565,7 +562,6 @@ export const en: typeof zh = {
     add: 'Add channel',
   },
   notifyDefaults: {
-    title: 'Default bindings',
     subtitle:
       'A task or certificate without bindings of its own announces changes and failures here.',
     empty: 'No default bindings yet: tasks without bindings send nothing.',
@@ -576,7 +572,6 @@ export const en: typeof zh = {
     saveFailed: 'Could not save the default bindings.',
   },
   notifyLog: {
-    title: 'Delivery log',
     subtitle:
       'The newest send attempts, newest first; a message that does not appear here was never sent.',
     timeColumn: 'Time',

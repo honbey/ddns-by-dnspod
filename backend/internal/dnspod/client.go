@@ -194,7 +194,6 @@ func NewClientWithCache(secretID, secretKey, endpoint string, timeoutSec int, tt
 		timeoutSec = 30
 	}
 
-	// Credentials are built with common.NewCredential.
 	cred := tcCommon.NewCredential(secretID, secretKey)
 
 	cpf := profile.NewClientProfile()

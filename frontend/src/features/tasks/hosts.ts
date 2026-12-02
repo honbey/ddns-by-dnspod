@@ -35,7 +35,7 @@ export function hostLabel(task: Pick<DDNSTask, 'hosts' | 'domain'>): string {
   return extra > 0 ? `${primaryHost(task)} +${extra}` : primaryHost(task)
 }
 
-/** The bare stored hosts, joined for the table's secondary line. */
+/** The bare stored hosts, joined for the task list's host column. */
 export function hostsText(task: Pick<DDNSTask, 'hosts'>): string {
   return task.hosts.join(', ')
 }

@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { DataTablePagination, DataTableShell } from '@/components/data-table'
+import { TabActions } from '@/components/layout/tab-actions'
 import { IPHistoryImport } from './ip-history-import'
 import { useIPHistoryColumns } from './ip-history-columns'
 
@@ -70,6 +71,9 @@ export function IPHistoryTable({
 
   return (
     <div className='flex flex-1 flex-col gap-4'>
+      <TabActions>
+        <IPHistoryImport />
+      </TabActions>
       {/* Server-side filter, so it sits outside the client-side toolbar. */}
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <Select
@@ -87,7 +91,6 @@ export function IPHistoryTable({
             <SelectItem value='v6'>IPv6</SelectItem>
           </SelectContent>
         </Select>
-        <IPHistoryImport />
       </div>
       <DataTableShell
         table={table}

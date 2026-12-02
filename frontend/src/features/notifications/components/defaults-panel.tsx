@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { ContentSection } from '@/features/settings/components/content-section'
+import { TabActions } from '@/components/layout/tab-actions'
 import { listTemplates } from '@/features/templates/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { swallowReportedError } from '@/lib/query-client'
@@ -100,11 +100,8 @@ export function DefaultsPanel() {
   }
 
   return (
-    <ContentSection
-      wide
-      title={t('notifyDefaults.title')}
-      desc={t('notifyDefaults.subtitle')}
-      actions={
+    <>
+      <TabActions>
         <Button
           size='sm'
           // An empty rows state is not the stored state while the query is
@@ -114,8 +111,8 @@ export function DefaultsPanel() {
         >
           {t('common.saveChanges')}
         </Button>
-      }
-    >
+      </TabActions>
+
       {failed ? (
         <ErrorState onRetry={retry} />
       ) : (
@@ -233,6 +230,6 @@ export function DefaultsPanel() {
           </Button>
         </div>
       )}
-    </ContentSection>
+    </>
   )
 }

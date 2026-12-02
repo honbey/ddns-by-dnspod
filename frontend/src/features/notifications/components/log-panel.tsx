@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { ContentSection } from '@/features/settings/components/content-section'
+import { TabActions } from '@/components/layout/tab-actions'
 import { formatTime } from '@/lib/format'
 import { describeRunMessage } from '@/lib/describe-run-message'
 import { Button } from '@/components/ui/button'
@@ -32,11 +32,8 @@ export function LogPanel() {
   const rows = query.data ?? []
 
   return (
-    <ContentSection
-      wide
-      title={t('notifyLog.title')}
-      desc={t('notifyLog.subtitle')}
-      actions={
+    <>
+      <TabActions>
         <Button
           size='sm'
           variant='outline'
@@ -46,8 +43,8 @@ export function LogPanel() {
           <RefreshCw className={query.isFetching ? 'animate-spin' : undefined} />
           {t('common.refresh')}
         </Button>
-      }
-    >
+      </TabActions>
+
       {query.isError ? (
         <ErrorState onRetry={() => void query.refetch()} />
       ) : (
@@ -121,6 +118,6 @@ export function LogPanel() {
           </Table>
         </div>
       )}
-    </ContentSection>
+    </>
   )
 }

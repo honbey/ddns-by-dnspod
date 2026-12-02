@@ -6,7 +6,7 @@ type ContentSectionProps = {
   title: string
   /** Omitted when the heading already says everything the section needs. */
   desc?: string
-  /** Page-level controls, placed on the right of the heading. */
+  /** Controls for this section, on the right of the heading. */
   actions?: ReactNode
   /** Tables need the content width; forms stay at a readable measure. */
   wide?: boolean

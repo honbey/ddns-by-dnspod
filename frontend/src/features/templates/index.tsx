@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { AddIcon } from '@/components/icons/add-icon'
 import { ErrorState } from '@/components/error-state'
-import { ContentSection } from '@/features/settings/components/content-section'
+import { TabActions } from '@/components/layout/tab-actions'
 import { createTemplate, deleteTemplate, listTemplates, updateTemplate } from './api'
 import { TemplateDialog, type TemplateInput } from './components/template-dialog'
 import { TemplatesTable } from './components/templates-table'
@@ -63,29 +63,24 @@ export function TemplatesPanel() {
 
   return (
     <>
-      <ContentSection
-        wide
-        title={t('notifications.templatesTitle')}
-        desc={t('templates.subtitle')}
-        actions={
-          <Button
-            size='sm'
-            onClick={() => {
-              setEditing(null)
-              setDialogOpen(true)
-            }}
-          >
-            <AddIcon icon={FileText} />
-            {t('templates.add')}
-          </Button>
-        }
-      >
-        {templatesQuery.isError ? (
-          <ErrorState onRetry={() => void templatesQuery.refetch()} />
-        ) : (
-          <TemplatesTable data={templates} loading={templatesQuery.isPending} actions={actions} />
-        )}
-      </ContentSection>
+      <TabActions>
+        <Button
+          size='sm'
+          onClick={() => {
+            setEditing(null)
+            setDialogOpen(true)
+          }}
+        >
+          <AddIcon icon={FileText} />
+          {t('templates.add')}
+        </Button>
+      </TabActions>
+
+      {templatesQuery.isError ? (
+        <ErrorState onRetry={() => void templatesQuery.refetch()} />
+      ) : (
+        <TemplatesTable data={templates} loading={templatesQuery.isPending} actions={actions} />
+      )}
 
       <TemplateDialog
         open={dialogOpen}

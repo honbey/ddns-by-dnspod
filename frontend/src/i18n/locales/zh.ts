@@ -91,6 +91,7 @@ export const zh = {
     none: '无',
     more: '更多',
     sidebar: '侧边栏',
+    breadcrumb: '面包屑导航',
     sidebarMobileHint: '显示移动端侧边栏。',
     toggleSidebar: '切换侧边栏',
     commandPalette: '命令面板',
@@ -485,7 +486,6 @@ export const zh = {
     createKey: '创建 API Key',
   },
   notifications: {
-    pageSubtitle: '管理通知渠道、消息模板、默认绑定与投递记录。',
     tabsAria: '通知设置',
     tabChannels: '渠道',
     tabTemplates: '消息模板',
@@ -493,8 +493,6 @@ export const zh = {
     tabLog: '投递记录',
     lastTestColumn: '最近测试',
     neverTested: '未测试',
-    channelsTitle: '通知渠道',
-    templatesTitle: '消息模板',
     addressPlaceholder: 'https://hooks.example.com/ddns',
     sendTest: '发送测试',
     subtitle: '发送端点与鉴权信息。消息内容在任务或证书的绑定中设置。',
@@ -545,7 +543,6 @@ export const zh = {
     add: '添加渠道',
   },
   notifyDefaults: {
-    title: '默认绑定',
     subtitle: '没有单独配置通知的任务或证书，变更与失败都发送到这里的渠道。',
     empty: '还没有默认绑定：未配置通知的任务不会发送任何消息。',
     noTemplates: '还没有消息模板，默认绑定将发送内置消息。',
@@ -555,7 +552,6 @@ export const zh = {
     saveFailed: '无法保存默认绑定。',
   },
   notifyLog: {
-    title: '投递记录',
     subtitle: '最近的发送尝试，最新的在前；这里看不到的记录意味着消息没有发出。',
     timeColumn: '时间',
     ownerColumn: '归属对象',

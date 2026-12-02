@@ -12,6 +12,7 @@ import {
   type ChannelInput,
   updateChannel,
 } from '@/features/notifications/api'
+import { type MessageKey } from '@/i18n'
 import { handleServerError } from '@/lib/handle-server-error'
 import { swallowReportedError } from '@/lib/query-client'
 import { mapBounded } from '@/lib/lists'
@@ -20,8 +21,8 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { AddIcon } from '@/components/icons/add-icon'
 import { ErrorState } from '@/components/error-state'
-import { ContentSection } from '@/features/settings/components/content-section'
 import { Header } from '@/components/layout/header'
+import { TabActions, TabActionsProvider } from '@/components/layout/tab-actions'
 import { Main } from '@/components/layout/main'
 import { PageHeading } from '@/components/layout/page-heading'
 import { ProfileDropdown } from '@/components/profile-dropdown'
@@ -161,60 +162,53 @@ export function ChannelsPanel() {
 
   return (
     <>
-      <ContentSection
-        wide
-        title={t('notifications.channelsTitle')}
-        desc={t('notifications.subtitle')}
-        actions={
-          <>
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={testProgress !== null || channels.length === 0}
-              onClick={() => void testMany(channels.map((channel) => channel.id))}
-            >
-              {testProgress || testing ? (
-                <Loader2 className='animate-spin' />
-              ) : (
-                <Send className='size-4' />
-              )}
-              {testProgress
-                ? t('notifications.testing', {
-                    done: testProgress.done,
-                    total: testProgress.total,
-                  })
-                : t('notifications.testAll')}
-            </Button>
-            <Button
-              size='sm'
-              onClick={() => {
-                setEditing(null)
-                setDialogOpen(true)
-              }}
-            >
-              <AddIcon icon={BellRing} />
-              {t('notifications.add')}
-            </Button>
-          </>
-        }
-      >
-        {channelsQuery.isError ? (
-          <ErrorState onRetry={() => void channelsQuery.refetch()} />
-        ) : (
-          <ChannelsTable
-            data={channels}
-            loading={channelsQuery.isPending}
-            actions={actions}
-            onBulkTest={(selected) => void testMany(selected.map((channel) => channel.id))}
-            onBulkSetEnabled={(selected, enabled) =>
-              selected
-                .filter((channel) => channel.enabled !== enabled)
-                .forEach((channel) => void toggle(channel).catch(swallowReportedError))
-            }
-            onBulkDelete={setRemoving}
-          />
-        )}
-      </ContentSection>
+      <TabActions>
+        <Button
+          size='sm'
+          variant='outline'
+          disabled={testProgress !== null || channels.length === 0}
+          onClick={() => void testMany(channels.map((channel) => channel.id))}
+        >
+          {testProgress || testing ? (
+            <Loader2 className='animate-spin' />
+          ) : (
+            <Send className='size-4' />
+          )}
+          {testProgress
+            ? t('notifications.testing', {
+                done: testProgress.done,
+                total: testProgress.total,
+              })
+            : t('notifications.testAll')}
+        </Button>
+        <Button
+          size='sm'
+          onClick={() => {
+            setEditing(null)
+            setDialogOpen(true)
+          }}
+        >
+          <AddIcon icon={BellRing} />
+          {t('notifications.add')}
+        </Button>
+      </TabActions>
+
+      {channelsQuery.isError ? (
+        <ErrorState onRetry={() => void channelsQuery.refetch()} />
+      ) : (
+        <ChannelsTable
+          data={channels}
+          loading={channelsQuery.isPending}
+          actions={actions}
+          onBulkTest={(selected) => void testMany(selected.map((channel) => channel.id))}
+          onBulkSetEnabled={(selected, enabled) =>
+            selected
+              .filter((channel) => channel.enabled !== enabled)
+              .forEach((channel) => void toggle(channel).catch(swallowReportedError))
+          }
+          onBulkDelete={setRemoving}
+        />
+      )}
 
       <ChannelDialog
         open={dialogOpen}
@@ -263,6 +257,14 @@ const TAB_LOG = 'log'
 
 const TABS = [TAB_CHANNELS, TAB_TEMPLATES, TAB_DEFAULTS, TAB_LOG] as const
 
+// Each tab's own description is the page subtitle; the panels do not repeat it.
+const SUBTITLE_KEYS: Record<(typeof TABS)[number], MessageKey> = {
+  [TAB_CHANNELS]: 'notifications.subtitle',
+  [TAB_TEMPLATES]: 'templates.subtitle',
+  [TAB_DEFAULTS]: 'notifyDefaults.subtitle',
+  [TAB_LOG]: 'notifyLog.subtitle',
+}
+
 /**
  * Notifications is one page for the whole sending path: channels (where to
  * send and how to authenticate), templates (what the message body says), the
@@ -276,7 +278,9 @@ export function Notifications() {
   // The hash is the source of truth: a link, the back button and a click all
   // land on the same tab.
   const hash = useLocation({ select: (location) => location.hash })
-  const tab = (TABS as readonly string[]).includes(hash) ? hash : TAB_CHANNELS
+  const tab = TABS.find((value) => value === hash) ?? TAB_CHANNELS
+  // The mounted tab renders its own buttons into this slot in the title row.
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null)
 
   const selectTab = (value: string) => {
     void navigate({
@@ -295,28 +299,34 @@ export function Notifications() {
       </Header>
 
       <Main className='flex flex-1 flex-col gap-4'>
-        <PageHeading title={t('nav.notifications')} subtitle={t('notifications.pageSubtitle')} />
+        <PageHeading
+          title={t('nav.notifications')}
+          subtitle={t(SUBTITLE_KEYS[tab])}
+          actions={<div ref={(node) => setActionsSlot(node)} className='flex items-center gap-2' />}
+        />
 
-        <Tabs value={tab} onValueChange={selectTab} className='flex flex-1 flex-col gap-4'>
-          <TabsList aria-label={t('notifications.tabsAria')}>
-            <TabsTrigger value={TAB_CHANNELS}>{t('notifications.tabChannels')}</TabsTrigger>
-            <TabsTrigger value={TAB_TEMPLATES}>{t('notifications.tabTemplates')}</TabsTrigger>
-            <TabsTrigger value={TAB_DEFAULTS}>{t('notifications.tabDefaults')}</TabsTrigger>
-            <TabsTrigger value={TAB_LOG}>{t('notifications.tabLog')}</TabsTrigger>
-          </TabsList>
-          <TabsContent value={TAB_CHANNELS} className='flex flex-1 flex-col'>
-            <ChannelsPanel />
-          </TabsContent>
-          <TabsContent value={TAB_TEMPLATES} className='flex flex-1 flex-col'>
-            <TemplatesPanel />
-          </TabsContent>
-          <TabsContent value={TAB_DEFAULTS} className='flex flex-1 flex-col'>
-            <DefaultsPanel />
-          </TabsContent>
-          <TabsContent value={TAB_LOG} className='flex flex-1 flex-col'>
-            <LogPanel />
-          </TabsContent>
-        </Tabs>
+        <TabActionsProvider slot={actionsSlot}>
+          <Tabs value={tab} onValueChange={selectTab} className='flex flex-1 flex-col gap-4'>
+            <TabsList aria-label={t('notifications.tabsAria')}>
+              <TabsTrigger value={TAB_CHANNELS}>{t('notifications.tabChannels')}</TabsTrigger>
+              <TabsTrigger value={TAB_TEMPLATES}>{t('notifications.tabTemplates')}</TabsTrigger>
+              <TabsTrigger value={TAB_DEFAULTS}>{t('notifications.tabDefaults')}</TabsTrigger>
+              <TabsTrigger value={TAB_LOG}>{t('notifications.tabLog')}</TabsTrigger>
+            </TabsList>
+            <TabsContent value={TAB_CHANNELS} className='flex flex-1 flex-col'>
+              <ChannelsPanel />
+            </TabsContent>
+            <TabsContent value={TAB_TEMPLATES} className='flex flex-1 flex-col'>
+              <TemplatesPanel />
+            </TabsContent>
+            <TabsContent value={TAB_DEFAULTS} className='flex flex-1 flex-col'>
+              <DefaultsPanel />
+            </TabsContent>
+            <TabsContent value={TAB_LOG} className='flex flex-1 flex-col'>
+              <LogPanel />
+            </TabsContent>
+          </Tabs>
+        </TabActionsProvider>
       </Main>
     </>
   )

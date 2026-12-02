@@ -18,7 +18,7 @@ import { DataTableColumnHeader } from '@/components/data-table'
 import { LastRunCell } from '@/components/data-table/last-run-cell'
 import { RowSwitch } from '@/components/data-table/row-switch'
 import { selectColumn } from '@/components/data-table/select-column'
-import { hostLabel, primaryHost } from '../hosts'
+import { hostLabel, hostsText } from '../hosts'
 
 export type TaskRowActions = {
   onEdit: (task: DDNSTask) => void
@@ -36,18 +36,20 @@ export function useTasksColumns(
     selectColumn<DDNSTask>(t),
     {
       id: 'host',
-      accessorFn: hostLabel,
+      // A task owns several names, so sorting and searching use the hostnames
+      // the column shows, not the one-name label used in toasts.
+      accessorFn: hostsText,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.host')} />,
       cell: ({ row }) => (
         <div className='min-w-0'>
-          <div className='truncate font-medium' title={primaryHost(row.original)}>
-            {primaryHost(row.original)}
-          </div>
           <div
-            className='text-muted-foreground truncate text-xs'
-            title={`${row.original.hosts.join(', ')}, ${row.original.record_line || t('ui.defaultLine')}`}
+            className='truncate font-medium'
+            title={`${hostsText(row.original)} · ${row.original.record_line || t('ui.defaultLine')}`}
           >
-            {row.original.hosts.join(', ')}, {row.original.record_line || t('ui.defaultLine')}
+            {hostsText(row.original)}
+          </div>
+          <div className='text-muted-foreground truncate text-xs' title={row.original.domain}>
+            {row.original.domain}
           </div>
         </div>
       ),

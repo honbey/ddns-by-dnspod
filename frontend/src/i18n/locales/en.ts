@@ -436,6 +436,9 @@ export const en: typeof zh = {
     managementOffDescription:
       'The app runs with certificate management disabled (acme.enabled=false): certificates already issued are unaffected, but nothing is requested or renewed.',
     removeMany: 'Delete {count} certificates?',
+    nothingDeletable: 'Every selected certificate is issuing; none can be deleted.',
+    bulkDeleteSkipped_one: 'Skipped {count} issuing certificate; it will not be deleted.',
+    bulkDeleteSkipped_other: 'Skipped {count} issuing certificates; they will not be deleted.',
     removeDescription:
       'Only the certificate entry is removed from the app; the certificate files remain available to other applications.',
     expiresColumn: 'Expires at',

@@ -423,6 +423,9 @@ export const zh = {
     managementOffDescription:
       '应用关闭了证书管理（acme.enabled=false）：不影响已签发的证书，但不会申请或续期任何证书。',
     removeMany: '删除 {count} 个证书？',
+    nothingDeletable: '选中的证书都在发行中，无法删除。',
+    bulkDeleteSkipped_one: '已跳过 {count} 个发行中的证书，它们不会被删除。',
+    bulkDeleteSkipped_other: '已跳过 {count} 个发行中的证书，它们不会被删除。',
     removeDescription: '只删除本应用中的证书条目，保留证书文件，不影响其他应用读取或使用。',
     expiresColumn: '到期时间',
     expiresIn_one: '剩余 {count} 天',

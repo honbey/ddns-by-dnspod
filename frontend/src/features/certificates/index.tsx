@@ -220,7 +220,22 @@ export function Certificates() {
               // start; every request would answer with a conflict.
               if (ids.length > 0) void issueMany(ids).catch(swallowReportedError)
             }}
-            onBulkDelete={setRemoving}
+            onBulkDelete={(selected) => {
+              const targets = selected.filter((cert) => cert.last_status !== 'RUNNING')
+              // The server answers 409 for an issuing certificate, so it is
+              // filtered here - but silently dropping a whole selection or
+              // part of one would leave the user guessing why nothing went.
+              if (targets.length === 0) {
+                toast.warning(t('certificates.nothingDeletable'))
+                return
+              }
+              if (targets.length < selected.length) {
+                toast.info(
+                  t('certificates.bulkDeleteSkipped', { count: selected.length - targets.length }),
+                )
+              }
+              setRemoving(targets)
+            }}
           />
         )}
       </Main>

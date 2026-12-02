@@ -177,7 +177,11 @@ export function useCertificatesColumns(
               {row.original.not_after ? t('certificates.renewNow') : t('certificates.requestNow')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant='destructive' onClick={() => actions.onDelete(row.original)}>
+            <DropdownMenuItem
+              variant='destructive'
+              disabled={row.original.last_status === 'RUNNING'}
+              onClick={() => actions.onDelete(row.original)}
+            >
               <Trash2 />
               {t('common.delete')}
             </DropdownMenuItem>

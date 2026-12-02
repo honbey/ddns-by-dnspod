@@ -31,13 +31,14 @@ func (p Pool) Clone() Pool {
 func cloneEndpoints(in []Endpoint) []Endpoint {
 	out := make([]Endpoint, len(in))
 	for i, e := range in {
-		out[i] = Endpoint{URL: e.URL, Path: append([]string(nil), e.Path...)}
+		e.Path = append([]string(nil), e.Path...)
+		out[i] = e
 	}
 	return out
 }
 
 // PoolFromSources builds the pool the detector walks from the stored source
-// rows: enabled ones only, in the order the rows were created. A dotted path
+// rows: enabled ones only, in the order the rows are passed. A dotted path
 // is split into the segments the JSON walk uses; an empty path means the
 // response body is the address itself.
 func PoolFromSources(sources []model.IPSource) Pool {
@@ -46,7 +47,11 @@ func PoolFromSources(sources []model.IPSource) Pool {
 		if !s.Status {
 			continue
 		}
-		ep := Endpoint{URL: strings.TrimSpace(s.URL)}
+		ep := Endpoint{
+			ID:         s.ID,
+			URL:        strings.TrimSpace(s.URL),
+			TimeoutSec: s.TimeoutSec,
+		}
 		if s.Path != "" {
 			ep.Path = strings.Split(s.Path, ".")
 		}
@@ -58,6 +63,72 @@ func PoolFromSources(sources []model.IPSource) Pool {
 	}
 	return p
 }
+
+// DefaultSource is one entry of the defaults file: the source a family falls
+// back to when the database has no enabled row for it.
+//
+// Defaults carry no row id, so their probes are not recorded on a source: the
+// health columns describe rows someone added, not a file shipped with the
+// deployment.
+type DefaultSource struct {
+	Name       string `mapstructure:"name"`
+	URL        string `mapstructure:"url"`
+	Family     string `mapstructure:"family"`
+	Path       string `mapstructure:"path"`
+	Comment    string `mapstructure:"comment"`
+	TimeoutSec int    `mapstructure:"timeout_sec"`
+}
+
+// DefaultPool turns the defaults file into endpoints, skipping a family-free
+// entry: an entry without a usable family could not be walked anyway.
+func DefaultPool(defaults []DefaultSource) Pool {
+	var p Pool
+	for _, s := range defaults {
+		ep := Endpoint{URL: strings.TrimSpace(s.URL), TimeoutSec: s.TimeoutSec}
+		if s.Path != "" {
+			ep.Path = strings.Split(s.Path, ".")
+		}
+		switch strings.ToLower(strings.TrimSpace(s.Family)) {
+		case model.IPFamilyV6:
+			p.V6 = append(p.V6, ep)
+		case model.IPFamilyV4:
+			p.V4 = append(p.V4, ep)
+		}
+	}
+	return p
+}
+
+// FillDefaults adds the defaults of every family the pool has no source for.
+//
+// The database wins whenever it names an enabled source for a family: the
+// file is a floor under a fresh or emptied pool, not a second list that
+// silently outranks what was configured.
+func FillDefaults(p Pool, defaults []DefaultSource) Pool {
+	fallback := DefaultPool(defaults)
+	if len(p.V4) == 0 {
+		p.V4 = fallback.V4
+	}
+	if len(p.V6) == 0 {
+		p.V6 = fallback.V6
+	}
+	return p
+}
+
+// HasDefault reports whether the defaults file carries at least one usable
+// entry for a family. The API uses it to decide whether emptying a family in
+// the database is safe.
+func HasDefault(defaults []DefaultSource, family string) bool {
+	for _, s := range defaults {
+		if strings.EqualFold(strings.TrimSpace(s.Family), family) && strings.TrimSpace(s.URL) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// MaxSourceTimeoutSec bounds one source, whether it came from the database or
+// the defaults file. Both entry points use it so the limit cannot drift.
+const MaxSourceTimeoutSec = 300
 
 // ValidateSource checks one stored source, so a row that cannot possibly
 // answer is refused on the way in rather than failing every run silently.

@@ -34,16 +34,18 @@ import (
 	"ddns-by-dnspod/internal/store"
 )
 
-// loadIPPool builds the address pool from the ip_pool table, the only place
-// sources live now. A broken read leaves the detector empty rather than
+// loadIPPool builds the address pool from the ip_pool table, falling back to
+// the defaults file for a family the table has no enabled source for.
+//
+// A broken read leaves the detector with only the fallback rather than
 // stopping the server, so the page that repairs it stays reachable.
-func loadIPPool(st *store.Store) ipdetect.Pool {
+func loadIPPool(st *store.Store, defaults []ipdetect.DefaultSource) ipdetect.Pool {
 	var rows []model.IPSource
-	if err := st.DB().Order("id").Find(&rows).Error; err != nil {
+	if err := st.DB().Order("position, id").Find(&rows).Error; err != nil {
 		slog.Error("could not read the IP sources, detection starts empty", "error", err)
-		return ipdetect.Pool{}
+		return ipdetect.FillDefaults(ipdetect.Pool{}, defaults)
 	}
-	return ipdetect.PoolFromSources(rows)
+	return ipdetect.FillDefaults(ipdetect.PoolFromSources(rows), defaults)
 }
 
 // logLevel falls back to info on an unknown name instead of refusing to start.
@@ -208,12 +210,12 @@ func main() {
 	// Import credentials from env vars on first run
 	bootstrap(st)
 
-	// The pool lives in the database; the warning pass below still runs on the
-	// rest of the configuration.
-	pool := loadIPPool(st)
-	// The sources live in the database now, so an empty pool is a deployment
-	// with nothing to detect with. Saying so at startup beats every task
-	// failing later with no hint of why.
+	// The pool lives in the database, with the defaults file under an empty
+	// family; the warning pass below still runs on the rest of the configuration.
+	pool := loadIPPool(st, cfg.IPDetect.Defaults)
+	// An empty family after the fallback is a deployment with nothing to
+	// detect with. Saying so at startup beats every task failing later with no
+	// hint of why.
 	if len(pool.V4) == 0 {
 		slog.Warn("no enabled IPv4 detection source: every A record task will fail to detect the public address",
 			"where", "Settings -> IP pool")
@@ -222,12 +224,26 @@ func main() {
 		slog.Warn("no enabled IPv6 detection source: every AAAA record task will fail to detect the public address",
 			"where", "Settings -> IP pool")
 	}
+	if len(cfg.IPDetect.Defaults) > 0 {
+		slog.Info("the default IP pool file is loaded",
+			"file", cfg.IPDetect.DefaultsFile,
+			"sources", len(cfg.IPDetect.Defaults),
+		)
+	}
 	// Surface likely misconfigurations before they turn into silent 403s
 	for _, w := range cfg.Validate() {
 		slog.Warn("configuration warning", "detail", w)
 	}
 
 	detector := ipdetect.NewFromPool(pool, cfg.IPDetect.Timeout)
+	// Every real probe records its outcome on the source row, which is what
+	// lets the IP pool page say a source has been broken for three days rather
+	// than just quietly skipped.
+	detector.OnResult = func(id uint, err error) {
+		if recErr := st.RecordIPSourceResult(id, err); recErr != nil {
+			slog.Error("could not record the IP source result", "source", id, "error", recErr)
+		}
+	}
 	sender := notifier.New(st.Encryptor(), notifier.Config{AllowPrivate: cfg.Notifier.AllowPrivate})
 	// The browser signs in on its own and sends a bearer token with every call.
 	verifier := auth.New(cfg.OIDC)

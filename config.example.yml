@@ -82,6 +82,11 @@ ipdetect:
   # Detection sources live in the database (Settings -> IP pool) and are edited
   # in the UI; timeout is the per-source limit.
   timeout: 30
+  # Fallback list used for a family the database has no enabled source for.
+  # The database wins whenever it names one, so this only fills a fresh or
+  # emptied pool. A missing file is fine; a malformed one refuses to start.
+  # The repository ships ip-pool-defaults.yml in this shape; edit it directly.
+  defaults_file: "ip-pool-defaults.yml"
 
 scheduler:
   enabled: true

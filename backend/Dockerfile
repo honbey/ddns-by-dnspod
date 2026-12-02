@@ -43,6 +43,9 @@ FROM scratch
 COPY --from=backend /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=backend /out/rootfs/ /
 COPY --from=backend /out/ddns-server /usr/local/bin/ddns-server
+# The fallback pool, at the path ipdetect.defaults_file defaults to. Mount a
+# file over it (or set DDNS_IPDETECT_DEFAULTS_FILE) to use another list.
+COPY ip-pool-defaults.yml /ip-pool-defaults.yml
 
 WORKDIR /
 VOLUME ["/data", "/certs"]

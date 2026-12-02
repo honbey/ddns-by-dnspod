@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/spf13/viper"
 
+	"ddns-by-dnspod/internal/ipdetect"
+	"ddns-by-dnspod/internal/model"
 	"ddns-by-dnspod/internal/netutil"
 )
 
@@ -163,8 +166,17 @@ type DNSPodConfig struct {
 // IPDetectConfig holds public IP detection settings. The sources themselves
 // live in the database (the ip_pool table), edited through the API; only how
 // long one source gets before the pool moves on is set here.
+//
+// DefaultsFile names a YAML list used for any family the database has no
+// enabled source for. It is the floor under a fresh or emptied pool: the
+// database wins whenever it names a source, so the file never outranks what
+// someone configured in the UI.
 type IPDetectConfig struct {
-	Timeout int `mapstructure:"timeout"`
+	Timeout      int    `mapstructure:"timeout"`
+	DefaultsFile string `mapstructure:"defaults_file"`
+	// Defaults is DefaultsFile parsed. Load fills it; the file itself is only
+	// read at startup.
+	Defaults []ipdetect.DefaultSource `mapstructure:"-"`
 }
 
 // LegacyIPSource is one detection source as the configuration file used to
@@ -242,6 +254,58 @@ func legacyIPSources(v *viper.Viper) []LegacyIPSource {
 	}
 
 	return sources
+}
+
+// loadDefaultSources reads the fallback pool file, if it exists.
+//
+// A missing file is ordinary: the pool normally comes from the database. A
+// file that exists is deployment configuration and is checked the way a row
+// is, because a source that can never answer would otherwise sit there
+// looking like a working fallback.
+func loadDefaultSources(path string) ([]ipdetect.DefaultSource, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read the default IP pool %s: %w", path, err)
+	}
+
+	v := viper.New()
+	v.SetConfigFile(path)
+	if err := v.ReadInConfig(); err != nil {
+		return nil, fmt.Errorf("read the default IP pool %s: %w", path, err)
+	}
+	var file struct {
+		Sources []ipdetect.DefaultSource `mapstructure:"sources"`
+	}
+	if err := v.Unmarshal(&file); err != nil {
+		return nil, fmt.Errorf("parse the default IP pool %s: %w", path, err)
+	}
+
+	for i := range file.Sources {
+		src := &file.Sources[i]
+		src.Family = strings.ToLower(strings.TrimSpace(src.Family))
+		src.URL = strings.TrimSpace(src.URL)
+		src.Path = strings.TrimSpace(src.Path)
+		src.Name = strings.TrimSpace(src.Name)
+		if src.Family != model.IPFamilyV4 && src.Family != model.IPFamilyV6 {
+			return nil, fmt.Errorf("%s: source %d has family %q, want v4 or v6", path, i+1, src.Family)
+		}
+		// Same bound the API enforces on a stored row: a fallback source
+		// that never answers must not hold a run open.
+		if src.TimeoutSec < 0 || src.TimeoutSec > ipdetect.MaxSourceTimeoutSec {
+			return nil, fmt.Errorf("%s: source %d has timeout_sec %d, want 0..%d",
+				path, i+1, src.TimeoutSec, ipdetect.MaxSourceTimeoutSec)
+		}
+		if err := ipdetect.ValidateSource(src.URL, src.Path); err != nil {
+			return nil, fmt.Errorf("%s: source %d: %w", path, i+1, err)
+		}
+	}
+	return file.Sources, nil
 }
 
 // SchedulerConfig holds global DDNS scheduler settings
@@ -429,10 +493,12 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("dnspod.endpoint", "dnspod.tencentcloudapi.com")
 	v.SetDefault("dnspod.timeout", 30)
 
-	// No built-in address pool: which services are asked for the public address
-	// is a deployment decision, so the sources live in the database and are
-	// edited through the API. Only the per-source timeout is set here.
+	// The sources live in the database and are edited through the API; only the
+	// per-source timeout is set here. defaults_file is the fallback list used
+	// when a family has no enabled row, so a fresh deployment detects its
+	// address without being configured first. A missing file is not an error.
 	v.SetDefault("ipdetect.timeout", 30)
+	v.SetDefault("ipdetect.defaults_file", "ip-pool-defaults.yml")
 
 	v.SetDefault("scheduler.enabled", true)
 	v.SetDefault("scheduler.fail_threshold", 3)
@@ -615,6 +681,15 @@ func Load(path string) (*Config, error) {
 	// that still lists them is read once, so an upgraded deployment keeps the
 	// sources it had instead of finding an empty pool.
 	cfg.LegacyIPSources = legacyIPSources(v)
+
+	// The fallback pool is deployment configuration like the rest of this
+	// file, so a broken one stops the start: silently detecting with nothing
+	// would surface as every task failing later.
+	defaults, err := loadDefaultSources(cfg.IPDetect.DefaultsFile)
+	if err != nil {
+		return nil, err
+	}
+	cfg.IPDetect.Defaults = defaults
 
 	// Viper cannot reliably turn a single environment variable into a []string,
 	// so the list is read and split here instead of relying on AutomaticEnv.

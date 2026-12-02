@@ -89,6 +89,8 @@ backend/internal/frontend/dist/*
 !docker-compose.yml
 # 带注释的全量模板，README 让用户复制它，必须入库
 !config.example.yml
+# 兜底 IP 池：数据库没有某族源时使用，镜像也把它作为默认文件
+!ip-pool-defaults.yml
 # CI 门禁是仓库的一部分，不是本地部署配置
 !.github/workflows/*.yml
 # CNB 云开发环境与仓库设置，属于项目配置而非本地部署

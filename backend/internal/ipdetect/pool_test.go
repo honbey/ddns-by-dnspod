@@ -33,6 +33,31 @@ func TestValidateSourceChecksURLAndPath(t *testing.T) {
 	}
 }
 
+func TestFillDefaultsOnlyFillsTheEmptyFamily(t *testing.T) {
+	pool := PoolFromSources([]model.IPSource{
+		{URL: "https://db.example.com/ip", Family: model.IPFamilyV4, Status: true},
+	})
+	defaults := []DefaultSource{
+		{URL: "https://default-v4.example.com/ip", Family: "v4"},
+		{URL: "https://default-v6.example.com/ip", Family: "v6"},
+	}
+
+	filled := FillDefaults(pool, defaults)
+	if len(filled.V4) != 1 || filled.V4[0].URL != "https://db.example.com/ip" {
+		t.Fatalf("the database source must outrank the default: %+v", filled.V4)
+	}
+	if len(filled.V6) != 1 || filled.V6[0].URL != "https://default-v6.example.com/ip" {
+		t.Fatalf("the empty family must be filled from the defaults: %+v", filled.V6)
+	}
+
+	if !HasDefault(defaults, model.IPFamilyV6) {
+		t.Fatal("HasDefault must see the v6 entry")
+	}
+	if HasDefault(defaults, "v9") {
+		t.Fatal("HasDefault must not answer for an unknown family")
+	}
+}
+
 func TestPoolFromSourcesUsesEnabledRowsOnly(t *testing.T) {
 	sources := []model.IPSource{
 		{Name: "v4 plain", URL: "https://v4.example.com/ip", Family: model.IPFamilyV4, Status: true},

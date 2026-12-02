@@ -35,9 +35,15 @@ const defaultTimeoutSec = 30
 // Endpoint is one IP detection source. Path is optional: when set, the
 // response is parsed as JSON and the address is read from that path; otherwise
 // the bare response body is used directly.
+//
+// ID names the ip_pool row this endpoint came from, or 0 for a source of the
+// defaults file: it is what lets the detector record an outcome on the right
+// row.
 type Endpoint struct {
-	URL  string   `json:"url"`
-	Path []string `json:"path,omitempty"`
+	ID         uint     `json:"-"`
+	URL        string   `json:"url"`
+	Path       []string `json:"path,omitempty"`
+	TimeoutSec int      `json:"-"`
 }
 
 // Detector probes the public IP, trying the pool in order and returning the first success
@@ -47,6 +53,12 @@ type Detector struct {
 	pool    atomic.Pointer[Pool]
 	Timeout time.Duration
 	client  *http.Client
+
+	// OnResult, when set, is called with the row id of every source that was
+	// actually probed and the reason it failed (nil on success). A source of
+	// the defaults file has no row and is not reported. It runs on the walk's
+	// own goroutine, so an implementation must not call back into Detect.
+	OnResult func(id uint, err error)
 
 	// The walk in progress per family, if any: concurrent callers share it.
 	mu       sync.Mutex
@@ -197,6 +209,13 @@ func (d *Detector) detect(ctx context.Context, family Family) (string, error) {
 		return deadline
 	}
 
+	// report hands the outcome of one probe to the health recorder, if any.
+	report := func(e Endpoint, err error) {
+		if d.OnResult != nil && e.ID != 0 {
+			d.OnResult(e.ID, err)
+		}
+	}
+
 	// try returns the address when this source answered with a usable one
 	try := func(e Endpoint) (string, bool) {
 		if ctx.Err() != nil {
@@ -205,6 +224,13 @@ func (d *Detector) detect(ctx context.Context, family Family) (string, error) {
 
 		deadline := sourceDeadline()
 		sourcesLeft--
+		// A source may bound itself tighter than the walk does, so one slow
+		// service cannot use up the share the rest of the pool needs.
+		if e.TimeoutSec > 0 {
+			if own := time.Duration(e.TimeoutSec) * time.Second; own < deadline {
+				deadline = own
+			}
+		}
 		// Nothing left to hand out: reported as an abort below rather than as a
 		// source that answered nothing, which a zero or negative timeout would
 		// make every remaining source look like.
@@ -225,9 +251,11 @@ func (d *Detector) detect(ctx context.Context, family Family) (string, error) {
 		if err == nil {
 			var ip string
 			if ip, err = d.validate(raw, family, e.URL); err == nil {
+				report(e, nil)
 				return ip, true
 			}
 		}
+		report(e, err)
 		lastErr = err
 		return "", false
 	}
@@ -250,6 +278,33 @@ func (d *Detector) detect(ctx context.Context, family Family) (string, error) {
 	// Sequential probing makes this the failure of the last source tried, which
 	// is enough to see why none of them worked
 	return "", fmt.Errorf("every detection endpoint failed: %w", lastErr)
+}
+
+// ProbeEndpoint asks one source and returns the address it answered with.
+//
+// It is what the settings page's test button runs: the pool walk only reports
+// the last failure of a whole family, which says nothing about the one source
+// being edited. The outcome is not recorded on the row here; the caller
+// decides whether a manual probe counts as health.
+func (d *Detector) ProbeEndpoint(ctx context.Context, ep Endpoint, family Family) (string, error) {
+	timeout := d.Timeout
+	if ep.TimeoutSec > 0 && time.Duration(ep.TimeoutSec)*time.Second < timeout {
+		timeout = time.Duration(ep.TimeoutSec) * time.Second
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	raw, err := d.fetch(probeCtx, ep.URL)
+	if err != nil {
+		return "", err
+	}
+	if len(ep.Path) > 0 {
+		raw, err = extractJSONPath(raw, ep.Path)
+		if err != nil {
+			return "", fmt.Errorf("%s JSON parse failed: %w", ep.URL, err)
+		}
+	}
+	return d.validate(raw, family, ep.URL)
 }
 
 // validate checks that raw is a legal IP of the requested family.

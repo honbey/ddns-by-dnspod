@@ -25,3 +25,17 @@ export function updateIPSource(id: number, input: IPSourceInput): Promise<IPSour
 export function deleteIPSource(id: number): Promise<void> {
   return request<void>({ method: 'delete', url: `/settings/ip-pool/${id}` })
 }
+
+/** Probes one source once; resolves with the address it answered with. */
+export function testIPSource(id: number): Promise<{ ip: string }> {
+  return request<{ ip: string }>({ method: 'post', url: `/settings/ip-pool/${id}/test` })
+}
+
+/** Rewrites the walk order in one call. */
+export function reorderIPSources(ids: number[]): Promise<{ reordered: number }> {
+  return request<{ reordered: number }>({
+    method: 'post',
+    url: '/settings/ip-pool/reorder',
+    data: { ids },
+  })
+}

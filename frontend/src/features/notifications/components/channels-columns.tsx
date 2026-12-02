@@ -100,6 +100,32 @@ export function useChannelsColumns(actions: ChannelRowActions): ColumnDef<Notify
       ),
     },
     {
+      id: 'last_test',
+      accessorFn: (channel) => channel.last_test_at ?? '',
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={t('notifications.lastTestColumn')} />
+      ),
+      cell: ({ row }) => {
+        const channel = row.original
+        if (!channel.last_test_at) {
+          return (
+            <span className='text-muted-foreground text-xs'>{t('notifications.neverTested')}</span>
+          )
+        }
+        return (
+          <span className='flex flex-col gap-1' title={channel.last_test_error || undefined}>
+            <Badge variant={channel.last_test_status === 'OK' ? 'secondary' : 'destructive'}>
+              {channel.last_test_status || t('notifications.neverTested')}
+            </Badge>
+            <span className='text-muted-foreground whitespace-nowrap text-xs'>
+              {formatTime(channel.last_test_at)}
+            </span>
+          </span>
+        )
+      },
+      meta: { className: 'w-32' },
+    },
+    {
       id: 'enabled',
       accessorFn: (channel) => (channel.enabled ? 'on' : 'off'),
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),

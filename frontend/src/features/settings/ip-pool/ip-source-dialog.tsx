@@ -41,6 +41,14 @@ function sourceSchema(t: TFunction) {
     path: z.string().trim(),
     status: z.boolean(),
     comment: z.string().trim(),
+    // Kept as text in the form: a number input still hands the form a string,
+    // and coercing it here would change the resolver's input type.
+    timeout_sec: z
+      .string()
+      .trim()
+      .refine((value) => value === '' || (/^\d+$/.test(value) && Number(value) <= 300), {
+        message: t('ipPool.timeoutInvalid'),
+      }),
   })
 }
 
@@ -53,6 +61,7 @@ const EMPTY: FormValues = {
   path: '',
   status: true,
   comment: '',
+  timeout_sec: '',
 }
 
 type IPSourceDialogProps = {
@@ -87,6 +96,7 @@ export function IPSourceDialog({
             path: source.path ?? '',
             status: source.status,
             comment: source.comment ?? '',
+            timeout_sec: source.timeout_sec ? String(source.timeout_sec) : '',
           }
         : EMPTY
     )
@@ -102,7 +112,13 @@ export function IPSourceDialog({
 
         <Form {...form}>
           <form
-            onSubmit={form.handleSubmit((values) => void onSubmit(values))}
+            onSubmit={form.handleSubmit(
+              (values) =>
+                void onSubmit({
+                  ...values,
+                  timeout_sec: values.timeout_sec === '' ? 0 : Number(values.timeout_sec),
+                })
+            )}
             className='flex min-h-0 flex-1 flex-col'
           >
             <div className='min-h-0 flex-1 space-y-6 overflow-y-auto p-4'>
@@ -181,6 +197,21 @@ export function IPSourceDialog({
                     <FormControl>
                       <Input placeholder={t('ipPool.commentPlaceholder')} {...field} />
                     </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='timeout_sec'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('ipPool.timeoutLabel')}</FormLabel>
+                    <FormControl>
+                      <Input type='number' min={0} max={300} {...field} />
+                    </FormControl>
+                    <p className='text-xs text-muted-foreground'>{t('ipPool.timeoutHint')}</p>
                     <FormMessage />
                   </FormItem>
                 )}

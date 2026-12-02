@@ -15,7 +15,14 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { AddIcon } from '@/components/icons/add-icon'
 import { ErrorState } from '@/components/error-state'
-import { createIPSource, deleteIPSource, listIPSources, updateIPSource } from './api'
+import {
+  createIPSource,
+  deleteIPSource,
+  listIPSources,
+  reorderIPSources,
+  testIPSource,
+  updateIPSource,
+} from './api'
 import { IPSourceDialog } from './ip-source-dialog'
 import { IPSourceTable, type IPSourceRowActions } from './ip-source-table'
 
@@ -52,12 +59,39 @@ export function SettingsIPPool() {
         path: source.path ?? '',
         comment: source.comment ?? '',
         status: !source.status,
+        // Written back unchanged: only the flag is being changed.
+        timeout_sec: source.timeout_sec,
       }),
     onSuccess: async (_updated, source) => {
       await invalidate()
       toast.success(t(source.status ? 'ipPool.switchedOff' : 'ipPool.switchedOn'))
     },
     onError: (error) => handleServerError(error, t('ipPool.saveFailed')),
+  })
+
+  const { mutate: test } = useMutation({
+    mutationFn: (source: IPSource) => testIPSource(source.id),
+    onSuccess: async (result) => {
+      await invalidate()
+      toast.success(t('ipPool.probeOk', { ip: result.ip }))
+    },
+    onError: (error) => handleServerError(error, t('ipPool.probeFailed')),
+  })
+
+  const { mutateAsync: move } = useMutation({
+    mutationFn: async ({ source, delta }: { source: IPSource; delta: -1 | 1 }) => {
+      const ordered = [...sources].sort((a, b) => a.position - b.position || a.id - b.id)
+      const from = ordered.findIndex((item) => item.id === source.id)
+      const to = from + delta
+      if (from < 0 || to < 0 || to >= ordered.length) return
+      const next = [...ordered]
+      const moved = next[from]
+      next[from] = next[to]
+      next[to] = moved
+      await reorderIPSources(next.map((item) => item.id))
+    },
+    onSuccess: async () => invalidate(),
+    onError: (error) => handleServerError(error, t('ipPool.reorderFailed')),
   })
 
   const { mutateAsync: remove, isPending: removingPending } = useMutation({
@@ -93,8 +127,10 @@ export function SettingsIPPool() {
       },
       onToggle: (source) => toggle(source),
       onDelete: (source) => setRemoving([source]),
+      onTest: (source) => test(source),
+      onMove: (source, delta) => void move({ source, delta }).catch(() => {}),
     }),
-    [toggle]
+    [toggle, test, move]
   )
 
   return (

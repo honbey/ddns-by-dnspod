@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { BellRing, Loader2, Send } from 'lucide-react'
@@ -32,6 +32,8 @@ import { ChannelDialog } from './components/channel-dialog'
 import { type ChannelRowActions } from './components/channels-columns'
 import { ChannelsTable } from './components/channels-table'
 import { channelTypeLabel, parseConfig } from './components/channel-types'
+import { DefaultsPanel } from './components/defaults-panel'
+import { LogPanel } from './components/log-panel'
 
 /** How many test messages may be in flight at once; each one goes out over the network. */
 const TEST_CONCURRENCY = 2
@@ -56,7 +58,10 @@ export function ChannelsPanel() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [removing, setRemoving] = useState<NotifyChannel[] | null>(null)
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['channels'] })
+  const invalidate = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: ['channels'] }),
+    [queryClient]
+  )
 
   const { mutateAsync: save, isPending: saving } = useMutation({
     mutationFn: async ({ id, input }: { id?: number; input: ChannelInput }) =>
@@ -68,11 +73,7 @@ export function ChannelsPanel() {
     },
   })
 
-  const {
-    mutate: test,
-    mutateAsync: testAsync,
-    isPending: testing,
-  } = useMutation({
+  const { mutateAsync: testAsync, isPending: testing } = useMutation({
     mutationFn: (id: number) => testChannel(id),
     onSuccess: () => toast.success(t('notifications.messageSent')),
     onError: (error) => handleServerError(error, t('notifications.nothingDelivered')),
@@ -88,16 +89,25 @@ export function ChannelsPanel() {
   const testMany = async (ids: number[]) => {
     if (ids.length === 0 || testProgress) return
     setTestProgress({ done: 0, total: ids.length })
-    await mapBounded(ids, TEST_CONCURRENCY, async (id) => {
-      try {
-        await testAsync(id)
-      } catch {
-        // Reported per channel by the mutation's own onError.
-      } finally {
-        setTestProgress((state) => (state ? { ...state, done: state.done + 1 } : state))
-      }
-    })
-    setTestProgress(null)
+    try {
+      await mapBounded(ids, TEST_CONCURRENCY, async (id) => {
+        try {
+          await testAsync(id)
+        } catch {
+          // Reported per channel by the mutation's own onError.
+        } finally {
+          setTestProgress((state) => (state ? { ...state, done: state.done + 1 } : state))
+        }
+      })
+      // The outcome is stored on each channel row. Read the list once after
+      // the batch instead of once per channel: with "Test All" that used to
+      // be twenty refetches for twenty channels.
+      await invalidate()
+    } finally {
+      // Runs even when the refresh fails: a progress state left behind would
+      // keep the button disabled until the page is reloaded.
+      setTestProgress(null)
+    }
   }
 
   const { mutateAsync: toggle } = useMutation({
@@ -136,11 +146,18 @@ export function ChannelsPanel() {
         setEditing(channel)
         setDialogOpen(true)
       },
-      onTest: (channel) => test(channel.id),
+      // The "last test" column lives on the channel row, so read it again
+      // after a single test too. The batch path invalidates at the end.
+      onTest: (channel) =>
+        void testAsync(channel.id)
+          .then(() => invalidate())
+          .catch(() => {
+            // Reported by the mutation's own onError.
+          }),
       onToggle: (channel) => toggle(channel),
       onDelete: (channel) => setRemoving([channel]),
     }),
-    [test, toggle]
+    [testAsync, toggle, invalidate]
   )
 
   return (
@@ -248,11 +265,17 @@ export function ChannelsPanel() {
 
 const TAB_CHANNELS = 'channels'
 const TAB_TEMPLATES = 'templates'
+const TAB_DEFAULTS = 'defaults'
+const TAB_LOG = 'log'
+
+const TABS = [TAB_CHANNELS, TAB_TEMPLATES, TAB_DEFAULTS, TAB_LOG] as const
 
 /**
- * Notifications is one page for the two halves of sending: channels (where to
- * send and how to authenticate) and templates (what the message body says).
- * The URL hash selects the tab so either half can be linked to directly.
+ * Notifications is one page for the whole sending path: channels (where to
+ * send and how to authenticate), templates (what the message body says), the
+ * defaults (what an owner without its own bindings announces through) and the
+ * delivery log (what actually left). The URL hash selects the tab so any of
+ * them can be linked to directly.
  */
 export function Notifications() {
   const { t } = useTranslation()
@@ -260,7 +283,7 @@ export function Notifications() {
   // The hash is the source of truth: a link, the back button and a click all
   // land on the same tab.
   const hash = useLocation({ select: (location) => location.hash })
-  const tab = hash === TAB_TEMPLATES ? TAB_TEMPLATES : TAB_CHANNELS
+  const tab = (TABS as readonly string[]).includes(hash) ? hash : TAB_CHANNELS
 
   const selectTab = (value: string) => {
     void navigate({
@@ -285,12 +308,20 @@ export function Notifications() {
           <TabsList aria-label={t('notifications.tabsAria')}>
             <TabsTrigger value={TAB_CHANNELS}>{t('notifications.tabChannels')}</TabsTrigger>
             <TabsTrigger value={TAB_TEMPLATES}>{t('notifications.tabTemplates')}</TabsTrigger>
+            <TabsTrigger value={TAB_DEFAULTS}>{t('notifications.tabDefaults')}</TabsTrigger>
+            <TabsTrigger value={TAB_LOG}>{t('notifications.tabLog')}</TabsTrigger>
           </TabsList>
           <TabsContent value={TAB_CHANNELS} className='flex flex-1 flex-col'>
             <ChannelsPanel />
           </TabsContent>
           <TabsContent value={TAB_TEMPLATES} className='flex flex-1 flex-col'>
             <TemplatesPanel />
+          </TabsContent>
+          <TabsContent value={TAB_DEFAULTS} className='flex flex-1 flex-col'>
+            <DefaultsPanel />
+          </TabsContent>
+          <TabsContent value={TAB_LOG} className='flex flex-1 flex-col'>
+            <LogPanel />
           </TabsContent>
         </Tabs>
       </Main>

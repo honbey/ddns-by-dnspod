@@ -103,8 +103,44 @@ export interface paths {
         /** Edit one detection source and apply the pool without a restart. */
         put: operations["updateIPSource"];
         post?: never;
-        /** Remove one detection source. Refused when it is the last enabled one. */
+        /** Remove one detection source. Refused when it is the last enabled one and no default covers the family. */
         delete: operations["deleteIPSource"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/ip-pool/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rewrite the walk order in one call. */
+        post: operations["reorderIPSources"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/ip-pool/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Probe one source once and report the address it answered with. */
+        post: operations["testIPSource"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -564,6 +600,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notify/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The bindings every owner without its own list announces through. */
+        get: operations["listNotifyDefaults"];
+        /** Replace the default bindings. A template may be omitted (0) to send the built-in message. */
+        put: operations["saveNotifyDefaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notify/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Delivery attempts, newest first. */
+        get: operations["listNotificationLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notify/templates": {
         parameters: {
             query?: never;
@@ -1008,6 +1079,18 @@ export interface components {
             enabled: boolean;
             /** @description JSON text of the transport settings; its shape depends on the type. */
             config: string;
+            /**
+             * Format: date-time
+             * @description When the channel was last tested; null when it never was.
+             */
+            last_test_at?: string | null;
+            /**
+             * @description Outcome of the last test; empty when the channel was never tested.
+             * @enum {string}
+             */
+            last_test_status: "" | "OK" | "FAIL";
+            /** @description Why the last test failed, truncated to the column size. */
+            last_test_error: string;
             created_at: string;
             updated_at: string;
         };
@@ -1059,6 +1142,54 @@ export interface components {
             headers: {
                 [key: string]: string;
             };
+        };
+        NotifyDefaultView: {
+            channel_id: number;
+            channel_name: string;
+            channel_type: string;
+            /** @description 0 means the built-in message, not a missing row. */
+            template_id: number;
+            template_name: string;
+            /** @description ddns, certificate, or empty when the binding names no template; the event is decided when a message is sent. */
+            template_event: string;
+            title: string;
+            tags: string;
+            headers: {
+                [key: string]: string;
+            };
+        };
+        NotifyTestResult: {
+            sent: boolean;
+            /**
+             * Format: date-time
+             * @description When the test ran; also stored on the channel row.
+             */
+            tested_at: string;
+        };
+        NotifyDefaults: {
+            notifications: components["schemas"]["NotifyDefaultView"][];
+        };
+        NotifyDefaultsInput: {
+            /** @description A default binding may leave template_id at 0 to send the built-in message. */
+            notifications: components["schemas"]["NotifyBindingInput"][];
+        };
+        NotificationLog: {
+            id: number;
+            /** @enum {string} */
+            owner_type: "task" | "certificate";
+            owner_id?: number | null;
+            /** @enum {string} */
+            event: "ddns" | "certificate";
+            channel_id: number;
+            /** @description Snapshot taken at send time, so the row stays readable after the channel is deleted. */
+            channel_name: string;
+            channel_type: string;
+            template_id: number;
+            /** @enum {string} */
+            status: "SENT" | "FAIL" | "SKIPPED";
+            error: string;
+            /** Format: date-time */
+            created_at: string;
         };
         Certificate: {
             id: number;
@@ -1128,6 +1259,19 @@ export interface components {
             /** @description Only enabled sources are probed. */
             status: boolean;
             comment: string;
+            /** @description Walk order within the family; lower is asked first. */
+            position: number;
+            /** @description Per-source timeout; 0 uses ipdetect.timeout. */
+            timeout_sec: number;
+            /**
+             * Format: date-time
+             * @description When this source last answered with an address.
+             */
+            last_success_at?: string | null;
+            /** @description Why the last probe failed; empty after a success. */
+            last_error: string;
+            /** @description Consecutive failed probes; reset by a success. */
+            fail_count: number;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
@@ -1141,6 +1285,18 @@ export interface components {
             path?: string;
             status?: boolean;
             comment?: string;
+            timeout_sec?: number;
+        };
+        IPSourceReorderInput: {
+            /** @description Every id of the pool, in the order the detector should walk them. */
+            ids: number[];
+        };
+        IPSourceProbe: {
+            /** @description The address the source answered with. */
+            ip: string;
+        };
+        Reordered: {
+            reordered: number;
         };
         PagedAccount: components["schemas"]["Paged"] & {
             items: components["schemas"]["Account"][];
@@ -1247,6 +1403,9 @@ export interface components {
         PagedIPSource: components["schemas"]["Paged"] & {
             items: components["schemas"]["IPSource"][];
         };
+        PagedNotificationLog: components["schemas"]["Paged"] & {
+            items: components["schemas"]["NotificationLog"][];
+        };
         EnvelopeOfDeleted: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["Deleted"];
         };
@@ -1255,6 +1414,21 @@ export interface components {
         };
         EnvelopeOfIPSourceList: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["PagedIPSource"];
+        };
+        EnvelopeOfIPSourceProbe: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["IPSourceProbe"];
+        };
+        EnvelopeOfReordered: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["Reordered"];
+        };
+        EnvelopeOfNotifyDefaults: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["NotifyDefaults"];
+        };
+        EnvelopeOfNotifyTestResult: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["NotifyTestResult"];
+        };
+        EnvelopeOfPagedNotificationLog: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["PagedNotificationLog"];
         };
     };
     responses: {
@@ -1561,6 +1735,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeOfDeleted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    reorderIPSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IPSourceReorderInput"];
+            };
+        };
+        responses: {
+            /** @description reordered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfReordered"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    testIPSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the source answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfIPSourceProbe"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -2400,8 +2626,87 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: components["responses"]["NullData"];
+            /** @description the message was delivered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfNotifyTestResult"];
+                };
+            };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listNotifyDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfNotifyDefaults"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    saveNotifyDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyDefaultsInput"];
+            };
+        };
+        responses: {
+            /** @description saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfNotifyDefaults"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listNotificationLog: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                page_size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfPagedNotificationLog"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
         };
     };

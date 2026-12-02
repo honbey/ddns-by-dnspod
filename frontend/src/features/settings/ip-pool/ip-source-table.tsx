@@ -10,8 +10,9 @@ import {
   getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Send, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { formatTime } from '@/lib/format'
 import { type IPSource } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -44,9 +45,12 @@ export type IPSourceRowActions = {
   onEdit: (source: IPSource) => void
   onToggle: (source: IPSource) => Promise<unknown>
   onDelete: (source: IPSource) => void
+  onTest: (source: IPSource) => void
+  /** delta is -1 for up, +1 for down. */
+  onMove: (source: IPSource, delta: -1 | 1) => void
 }
 
-function useIPSourceColumns(actions: IPSourceRowActions): ColumnDef<IPSource>[] {
+function useIPSourceColumns(actions: IPSourceRowActions, order: IPSource[]): ColumnDef<IPSource>[] {
   const { t } = useTranslation()
   return useMemo(
     () => [
@@ -120,6 +124,30 @@ function useIPSourceColumns(actions: IPSourceRowActions): ColumnDef<IPSource>[] 
           ),
       },
       {
+        id: 'health',
+        accessorFn: (source) => (source.fail_count > 0 ? 'failing' : 'healthy'),
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title={t('ipPool.healthLabel')} />
+        ),
+        cell: ({ row }) => {
+          const source = row.original
+          const failing = source.fail_count > 0
+          return (
+            <span className='flex flex-col gap-1' title={source.last_error || undefined}>
+              <Badge variant={failing ? 'destructive' : 'secondary'}>
+                {failing ? t('ipPool.failing', { count: source.fail_count }) : t('ipPool.healthy')}
+              </Badge>
+              <span className='text-muted-foreground whitespace-nowrap text-xs'>
+                {source.last_success_at
+                  ? t('ipPool.lastSuccess', { time: formatTime(source.last_success_at) })
+                  : t('ipPool.neverProbed')}
+              </span>
+            </span>
+          )
+        },
+        meta: { className: 'w-44' },
+      },
+      {
         id: 'status',
         accessorFn: (source) => (source.status ? 'on' : 'off'),
         filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
@@ -150,6 +178,7 @@ function useIPSourceColumns(actions: IPSourceRowActions): ColumnDef<IPSource>[] 
         header: () => <span className='sr-only'>{t('common.openMenu')}</span>,
         cell: ({ row }) => {
           const source = row.original
+          const position = order.findIndex((item) => item.id === source.id)
           return (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -159,6 +188,25 @@ function useIPSourceColumns(actions: IPSourceRowActions): ColumnDef<IPSource>[] 
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end'>
+                <DropdownMenuItem onClick={() => actions.onTest(source)}>
+                  <Send />
+                  {t('ipPool.test')}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={position <= 0}
+                  onClick={() => actions.onMove(source, -1)}
+                >
+                  <ArrowUp />
+                  {t('ipPool.moveUp')}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={position < 0 || position >= order.length - 1}
+                  onClick={() => actions.onMove(source, 1)}
+                >
+                  <ArrowDown />
+                  {t('ipPool.moveDown')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => actions.onEdit(source)}>
                   <Pencil />
                   {t('common.edit')}
@@ -177,7 +225,7 @@ function useIPSourceColumns(actions: IPSourceRowActions): ColumnDef<IPSource>[] 
         meta: { className: 'w-12' },
       },
     ],
-    [actions, t]
+    [actions, order, t]
   )
 }
 
@@ -191,10 +239,16 @@ type IPSourceTableProps = {
 export function IPSourceTable({ data, loading, actions, onBulkDelete }: IPSourceTableProps) {
   const { t } = useTranslation()
   const [rowSelection, setRowSelection] = useState({})
-  const [sorting, setSorting] = useState<SortingState>([{ id: 'id', desc: false }])
+  const [sorting, setSorting] = useState<SortingState>([])
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
   const [globalFilter, setGlobalFilter] = useState('')
-  const columns = useIPSourceColumns(actions)
+  // The walk order, independent of the table's own sorting and filtering:
+  // moving a row means swapping neighbours in the list the server stores.
+  const order = useMemo(
+    () => [...data].sort((a, b) => a.position - b.position || a.id - b.id),
+    [data]
+  )
+  const columns = useIPSourceColumns(actions, order)
 
   const table = useReactTable({
     data,

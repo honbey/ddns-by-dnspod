@@ -68,8 +68,11 @@ func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
 		// restart.
 		api.GET("/settings/ip-pool", s.listIPSources)
 		api.POST("/settings/ip-pool", s.createIPSource)
+		// Static segment, so it is matched before :id regardless of order.
+		api.POST("/settings/ip-pool/reorder", s.reorderIPSources)
 		api.PUT("/settings/ip-pool/:id", s.updateIPSource)
 		api.DELETE("/settings/ip-pool/:id", s.deleteIPSource)
+		api.POST("/settings/ip-pool/:id/test", s.testIPSource)
 
 		// Tencent Cloud accounts
 		api.GET("/accounts", s.listAccounts)
@@ -114,6 +117,12 @@ func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
 		api.PUT("/notify/channels/:id", s.updateChannel)
 		api.DELETE("/notify/channels/:id", s.deleteChannel)
 		api.POST("/notify/channels/:id/test", s.testChannel)
+
+		// The bindings an owner without its own list announces through, and
+		// the attempt history that answers "did it actually reach me".
+		api.GET("/notify/defaults", s.listNotifyDefaults)
+		api.PUT("/notify/defaults", s.saveNotifyDefaults)
+		api.GET("/notify/log", s.listNotificationLog)
 
 		api.GET("/notify/templates", s.listTemplates)
 		api.POST("/notify/templates", s.createTemplate)

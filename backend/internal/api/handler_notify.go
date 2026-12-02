@@ -189,7 +189,11 @@ func (s *Server) deleteChannel(c *gin.Context) {
 	ok(c, gin.H{"deleted": id})
 }
 
-// testChannel sends a test message to verify the channel configuration
+// testChannel sends a test message to verify the channel configuration.
+//
+// The outcome is stored on the row, not only returned: the list has to be able
+// to say whether a channel worked the last time anyone asked, and the reason a
+// send failed is exactly what someone debugging it needs to see.
 func (s *Server) testChannel(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
@@ -210,14 +214,105 @@ func (s *Server) testChannel(c *gin.Context) {
 		Time:    time.Now().Format("2006-01-02 15:04:05"),
 	}
 
+	now := time.Now()
 	if err := s.sender.Dispatch(ch.Type, ch.Config, msg, notifier.Extras{}); err != nil {
-		// The reason says where the message was sent and what came back, which
-		// is worth keeping in the log but not handing to the browser
+		// The reason names where the message was sent and what came back. It
+		// stays out of the response (it can carry a URL the browser already
+		// knows) and goes into the row the list shows.
+		reason := err.Error()
+		if len(reason) > 255 {
+			reason = reason[:255]
+		}
+		if writeErr := s.store.DB().Model(&model.NotifyChannel{}).Where("id = ?", id).Updates(map[string]any{
+			"last_test_at":     now,
+			"last_test_status": model.ChannelTestFAIL,
+			"last_test_error":  reason,
+		}).Error; writeErr != nil {
+			slog.Error("could not record the channel test", "channel", id, "error", writeErr)
+		}
 		slog.Error("test notification failed", "channel", id, "rid", middleware.RequestIDFrom(c), "error", err)
 		badRequest(c, "send failed, check the channel configuration")
 		return
 	}
-	ok(c, gin.H{"sent": true})
+
+	if err := s.store.DB().Model(&model.NotifyChannel{}).Where("id = ?", id).Updates(map[string]any{
+		"last_test_at":     now,
+		"last_test_status": model.ChannelTestOK,
+		"last_test_error":  "",
+	}).Error; err != nil {
+		slog.Error("could not record the channel test", "channel", id, "error", err)
+	}
+	ok(c, gin.H{"sent": true, "tested_at": now})
+}
+
+// defaultsInput is the payload for the deployment default bindings.
+type defaultsInput struct {
+	Notifications []notify.BindingInput `json:"notifications"`
+}
+
+// defaultViews resolves the stored defaults with the names the dialog shows.
+func (s *Server) defaultViews() ([]bindingView, error) {
+	loaded, err := notify.LoadDefaults(s.store.DB())
+	if err != nil {
+		return nil, err
+	}
+	views := make([]bindingView, 0, len(loaded))
+	for _, item := range loaded {
+		views = append(views, bindingViewOf(item))
+	}
+	return views, nil
+}
+
+// listNotifyDefaults answers the bindings every owner without its own list
+// announces through.
+func (s *Server) listNotifyDefaults(c *gin.Context) {
+	views, err := s.defaultViews()
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	ok(c, gin.H{"notifications": views})
+}
+
+// saveNotifyDefaults replaces the default bindings. They may name a template
+// for either event, or none at all, because the default list is shared by the
+// DDNS and certificate paths and the event is decided when a message is sent.
+func (s *Server) saveNotifyDefaults(c *gin.Context) {
+	var input defaultsInput
+	if !bindJSON(c, &input) {
+		return
+	}
+	refs, err := notify.ResolveDefaults(s.store.DB(), input.Notifications)
+	if err != nil {
+		badRequest(c, err.Error())
+		return
+	}
+	if err := notify.SaveDefaults(s.store.DB(), refs); err != nil {
+		serverError(c, err)
+		return
+	}
+	slog.Info("saved the default notification bindings",
+		"bindings", len(refs),
+		"caller", middleware.CurrentUser(c),
+		"rid", middleware.RequestIDFrom(c),
+	)
+
+	views, err := s.defaultViews()
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	ok(c, gin.H{"notifications": views})
+}
+
+// listNotificationLog answers one page of delivery attempts, newest first.
+func (s *Server) listNotificationLog(c *gin.Context) {
+	var rows []model.NotificationLog
+	params, total, fine := pageRows(c, s.store.DB().Order("id DESC"), &rows)
+	if !fine {
+		return
+	}
+	paged(c, rows, total, params)
 }
 
 // mergeChannelConfig keeps only the transport keys of the type, encrypts a

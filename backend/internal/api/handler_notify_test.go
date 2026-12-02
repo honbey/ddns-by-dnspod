@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -153,5 +154,87 @@ func TestChannelResponsesNeverCarryThePassword(t *testing.T) {
 		if parsed.Password != "" {
 			t.Fatalf("channel %d exposes the password: %q", i, parsed.Password)
 		}
+	}
+}
+
+// The default bindings are a third owner of channels and templates. Deleting
+// one they name would silently stop every notification that falls back to
+// them, so the same 409 the task and certificate references raise applies.
+func TestDeletingAChannelUsedByTheDefaultsIsRefused(t *testing.T) {
+	srv, cfg := newTestServer(t)
+
+	created := do(t, srv, cfg, http.MethodPost, "/api/notify/channels", map[string]any{
+		"name": "hook", "type": "webhook", "config": map[string]any{"url": "https://example.com/hook"},
+	})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create channel: want 201, got %d (%s)", created.Code, created.Body.String())
+	}
+	var channel struct {
+		Data model.NotifyChannel `json:"data"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &channel); err != nil {
+		t.Fatalf("decode channel: %v", err)
+	}
+
+	saved := do(t, srv, cfg, http.MethodPut, "/api/notify/defaults", map[string]any{
+		"notifications": []map[string]any{{"channel_id": channel.Data.ID, "template_id": 0}},
+	})
+	if saved.Code != http.StatusOK {
+		t.Fatalf("save defaults: want 200, got %d (%s)", saved.Code, saved.Body.String())
+	}
+
+	rec := do(t, srv, cfg, http.MethodDelete, "/api/notify/channels/"+itoa(channel.Data.ID), nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("delete: want 409, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), CodeChannelInUse) {
+		t.Fatalf("delete: the answer must name the code, got %s", rec.Body.String())
+	}
+}
+
+func TestDeletingATemplateUsedByTheDefaultsIsRefused(t *testing.T) {
+	srv, cfg := newTestServer(t)
+
+	createdChannel := do(t, srv, cfg, http.MethodPost, "/api/notify/channels", map[string]any{
+		"name": "hook", "type": "webhook", "config": map[string]any{"url": "https://example.com/hook"},
+	})
+	if createdChannel.Code != http.StatusCreated {
+		t.Fatalf("create channel: want 201, got %d (%s)", createdChannel.Code, createdChannel.Body.String())
+	}
+	var channel struct {
+		Data model.NotifyChannel `json:"data"`
+	}
+	if err := json.Unmarshal(createdChannel.Body.Bytes(), &channel); err != nil {
+		t.Fatalf("decode channel: %v", err)
+	}
+
+	createdTemplate := do(t, srv, cfg, http.MethodPost, "/api/notify/templates", map[string]any{
+		"name": "body", "event": model.NotifyEventDDNS, "body": "{{.Domain}}",
+	})
+	if createdTemplate.Code != http.StatusCreated {
+		t.Fatalf("create template: want 201, got %d (%s)", createdTemplate.Code, createdTemplate.Body.String())
+	}
+	var template struct {
+		Data model.NotifyTemplate `json:"data"`
+	}
+	if err := json.Unmarshal(createdTemplate.Body.Bytes(), &template); err != nil {
+		t.Fatalf("decode template: %v", err)
+	}
+
+	saved := do(t, srv, cfg, http.MethodPut, "/api/notify/defaults", map[string]any{
+		"notifications": []map[string]any{{
+			"channel_id": channel.Data.ID, "template_id": template.Data.ID,
+		}},
+	})
+	if saved.Code != http.StatusOK {
+		t.Fatalf("save defaults: want 200, got %d (%s)", saved.Code, saved.Body.String())
+	}
+
+	rec := do(t, srv, cfg, http.MethodDelete, "/api/notify/templates/"+itoa(template.Data.ID), nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("delete: want 409, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), CodeTemplateInUse) {
+		t.Fatalf("delete: the answer must name the code, got %s", rec.Body.String())
 	}
 }

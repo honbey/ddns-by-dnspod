@@ -1,11 +1,18 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+
+	"ddns-by-dnspod/internal/api/middleware"
 	"ddns-by-dnspod/internal/config"
+	"ddns-by-dnspod/internal/ipdetect"
 	"ddns-by-dnspod/internal/model"
 )
 
@@ -211,5 +218,187 @@ func TestIPSourceGuardKeepsTheFamilyAnEnabledTaskNeeds(t *testing.T) {
 	rec = do(t, srv, cfg, http.MethodDelete, "/api/settings/ip-pool/"+itoa(v4.ID), nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("deleting the v4 source with no A task: want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// The walk order is what the list and the detector both use; a reorder is one
+// call and applies without a restart.
+func TestReorderingIPPoolChangesWalkOrder(t *testing.T) {
+	srv, cfg := newTestServer(t)
+
+	var ids []uint
+	for _, name := range []string{"first", "second", "third"} {
+		rec := do(t, srv, cfg, http.MethodPost, "/api/settings/ip-pool", map[string]any{
+			"name": name, "url": "https://" + name + ".example.com/ip", "family": "v4",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: want 201, got %d (%s)", name, rec.Code, rec.Body.String())
+		}
+		ids = append(ids, decodeIPSource(t, rec.Body.Bytes()).ID)
+	}
+
+	want := []uint{ids[2], ids[0], ids[1]}
+	rec := do(t, srv, cfg, http.MethodPost, "/api/settings/ip-pool/reorder", map[string]any{
+		"ids": want,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reorder: want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	list := do(t, srv, cfg, http.MethodGet, "/api/settings/ip-pool?page_size=10", nil)
+	got := decodeIPSources(t, list.Body.Bytes())
+	if len(got) != 3 {
+		t.Fatalf("sources = %+v, want three rows", got)
+	}
+	for i, id := range want {
+		if got[i].ID != id {
+			t.Fatalf("sources[%d] = %d, want %d (order %+v)", i, got[i].ID, id, got)
+		}
+	}
+	pool := srv.detector.Pool()
+	if len(pool.V4) != 3 || pool.V4[0].ID != ids[2] {
+		t.Fatalf("detector order = %+v, want %d first", pool.V4, ids[2])
+	}
+}
+
+// A family the defaults file covers may be emptied through the UI: the pool
+// falls back to the default source instead of refusing the delete.
+func TestDefaultPoolAllowsEmptyingTheTable(t *testing.T) {
+	srv, cfg := newTestServer(t, func(c *config.Config) {
+		c.IPDetect.Defaults = []ipdetect.DefaultSource{
+			{URL: "https://default.example.com/ip", Family: model.IPFamilyV4},
+		}
+	})
+
+	created := do(t, srv, cfg, http.MethodPost, "/api/settings/ip-pool", map[string]any{
+		"name": "only", "url": "https://only.example.com/ip", "family": "v4",
+	})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create: want 201, got %d (%s)", created.Code, created.Body.String())
+	}
+	id := decodeIPSource(t, created.Body.Bytes()).ID
+
+	rec := do(t, srv, cfg, http.MethodDelete, "/api/settings/ip-pool/"+itoa(id), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete: want 200 with a default covering v4, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	pool := srv.detector.Pool()
+	if len(pool.V4) != 1 || pool.V4[0].URL != "https://default.example.com/ip" {
+		t.Fatalf("detector pool = %+v, want the default source", pool.V4)
+	}
+}
+
+// The test button probes the row once, answers the address, and records the
+// outcome on the health columns.
+func TestTestIPSourceProbesAndRecordsHealth(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"ip":"203.0.113.7"}}`))
+	}))
+	defer upstream.Close()
+
+	srv, cfg := newTestServer(t)
+	created := do(t, srv, cfg, http.MethodPost, "/api/settings/ip-pool", map[string]any{
+		"name": "probe", "url": upstream.URL, "family": "v4", "path": "data.ip",
+	})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create: want 201, got %d (%s)", created.Code, created.Body.String())
+	}
+	id := decodeIPSource(t, created.Body.Bytes()).ID
+
+	rec := do(t, srv, cfg, http.MethodPost, fmt.Sprintf("/api/settings/ip-pool/%d/test", id), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("probe: want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var answer struct {
+		Data struct {
+			IP string `json:"ip"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+		t.Fatalf("decode answer: %v", err)
+	}
+	if answer.Data.IP != "203.0.113.7" {
+		t.Fatalf("ip = %q, want 203.0.113.7", answer.Data.IP)
+	}
+
+	var row model.IPSource
+	if err := srv.store.DB().First(&row, id).Error; err != nil {
+		t.Fatalf("read the row: %v", err)
+	}
+	if row.LastSuccessAt == nil || row.FailCount != 0 || row.LastError != "" {
+		t.Fatalf("health = %+v, want a recorded success", row)
+	}
+}
+
+// The reorder payload is the whole walk order. A subset would leave the
+// unnamed rows at their old positions, where they can collide with the new
+// ones; a duplicate names one row twice.
+func TestReorderingIPPoolRefusesAnIncompleteOrder(t *testing.T) {
+	srv, cfg := newTestServer(t)
+
+	var ids []uint
+	for _, name := range []string{"first", "second"} {
+		rec := do(t, srv, cfg, http.MethodPost, "/api/settings/ip-pool", map[string]any{
+			"name": name, "url": "https://" + name + ".example.com/ip", "family": "v4",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: want 201, got %d (%s)", name, rec.Code, rec.Body.String())
+		}
+		ids = append(ids, decodeIPSource(t, rec.Body.Bytes()).ID)
+	}
+
+	for name, order := range map[string][]uint{
+		"partial":   {ids[0]},
+		"duplicate": {ids[0], ids[0]},
+	} {
+		rec := do(t, srv, cfg, http.MethodPost, "/api/settings/ip-pool/reorder", map[string]any{
+			"ids": order,
+		})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: want 400, got %d (%s)", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// The probe context is detached from the request: a browser that goes away
+// mid-probe must still produce a complete health record, not a half-written
+// one blamed on "context canceled".
+func TestTestIPSourceIgnoresAClientDisconnect(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("203.0.113.9"))
+	}))
+	defer upstream.Close()
+
+	srv, cfg := newTestServer(t)
+	created := do(t, srv, cfg, http.MethodPost, "/api/settings/ip-pool", map[string]any{
+		"name": "detached", "url": upstream.URL, "family": "v4",
+	})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create: want 201, got %d (%s)", created.Code, created.Body.String())
+	}
+	id := decodeIPSource(t, created.Body.Bytes()).ID
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(middleware.MaxBody(middleware.DefaultMaxBody))
+	srv.RegisterRoutes(router, *cfg)
+
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/settings/ip-pool/%d/test", id), nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("probe: want 200 even after a client disconnect, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var row model.IPSource
+	if err := srv.store.DB().First(&row, id).Error; err != nil {
+		t.Fatalf("read the row: %v", err)
+	}
+	if row.LastSuccessAt == nil || row.FailCount != 0 || row.LastError != "" {
+		t.Fatalf("health = %+v, want a recorded success", row)
 	}
 }

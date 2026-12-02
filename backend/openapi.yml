@@ -124,13 +124,50 @@ paths:
     delete:
       tags: [settings]
       operationId: deleteIPSource
-      summary: Remove one detection source. Refused when it is the last enabled one.
+      summary: Remove one detection source. Refused when it is the last enabled one and no default covers the family.
       responses:
         "200":
           description: deleted
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EnvelopeOfDeleted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/settings/ip-pool/reorder:
+    post:
+      tags: [settings]
+      operationId: reorderIPSources
+      summary: Rewrite the walk order in one call.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IPSourceReorderInput" }
+      responses:
+        "200":
+          description: reordered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfReordered" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/settings/ip-pool/{id}/test:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      tags: [settings]
+      operationId: testIPSource
+      summary: Probe one source once and report the address it answered with.
+      responses:
+        "200":
+          description: the source answered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfIPSourceProbe" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -689,8 +726,58 @@ paths:
       operationId: testChannel
       summary: Delivers one throwaway message, the only way to know it works.
       responses:
-        "200": { $ref: "#/components/responses/NullData" }
+        "200":
+          description: the message was delivered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfNotifyTestResult" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/notify/defaults:
+    get:
+      tags: [notifications]
+      operationId: listNotifyDefaults
+      summary: The bindings every owner without its own list announces through.
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfNotifyDefaults" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [notifications]
+      operationId: saveNotifyDefaults
+      summary: Replace the default bindings. A template may be omitted (0) to send the built-in message.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotifyDefaultsInput" }
+      responses:
+        "200":
+          description: saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfNotifyDefaults" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/notify/log:
+    get:
+      tags: [notifications]
+      operationId: listNotificationLog
+      summary: Delivery attempts, newest first.
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfPagedNotificationLog" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/notify/templates:
@@ -1445,13 +1532,16 @@ components:
 
     NotifyChannel:
       type: object
-      required: [id, name, type, enabled, config, created_at, updated_at]
+      required: [id, name, type, enabled, config, last_test_status, last_test_error, created_at, updated_at]
       properties:
         id: { type: integer }
         name: { type: string }
         type: { type: string }
         enabled: { type: boolean }
         config: { type: string, description: "JSON text of the transport settings; its shape depends on the type." }
+        last_test_at: { type: string, format: date-time, nullable: true, description: When the channel was last tested; null when it never was. }
+        last_test_status: { type: string, enum: ["", OK, FAIL], description: "Outcome of the last test; empty when the channel was never tested." }
+        last_test_error: { type: string, description: "Why the last test failed, truncated to the column size." }
         created_at: { type: string }
         updated_at: { type: string }
     ChannelInput:
@@ -1511,6 +1601,62 @@ components:
         headers:
           type: object
           additionalProperties: { type: string }
+
+    NotifyDefaultView:
+      type: object
+      required: [channel_id, channel_name, channel_type, template_id, template_name, template_event, title, tags, headers]
+      properties:
+        channel_id: { type: integer }
+        channel_name: { type: string }
+        channel_type: { type: string }
+        template_id:
+          type: integer
+          description: "0 means the built-in message, not a missing row."
+        template_name: { type: string }
+        template_event:
+          type: string
+          description: "ddns, certificate, or empty when the binding names no template; the event is decided when a message is sent."
+        title: { type: string }
+        tags: { type: string }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+    NotifyTestResult:
+      type: object
+      required: [sent, tested_at]
+      properties:
+        sent: { type: boolean }
+        tested_at: { type: string, format: date-time, description: "When the test ran; also stored on the channel row." }
+    NotifyDefaults:
+      type: object
+      required: [notifications]
+      properties:
+        notifications:
+          type: array
+          items: { $ref: "#/components/schemas/NotifyDefaultView" }
+    NotifyDefaultsInput:
+      type: object
+      required: [notifications]
+      properties:
+        notifications:
+          type: array
+          items: { $ref: "#/components/schemas/NotifyBindingInput" }
+          description: A default binding may leave template_id at 0 to send the built-in message.
+    NotificationLog:
+      type: object
+      required: [id, owner_type, event, channel_id, channel_name, channel_type, template_id, status, error, created_at]
+      properties:
+        id: { type: integer }
+        owner_type: { type: string, enum: [task, certificate] }
+        owner_id: { type: integer, nullable: true }
+        event: { type: string, enum: [ddns, certificate] }
+        channel_id: { type: integer }
+        channel_name: { type: string, description: "Snapshot taken at send time, so the row stays readable after the channel is deleted." }
+        channel_type: { type: string }
+        template_id: { type: integer }
+        status: { type: string, enum: [SENT, FAIL, SKIPPED] }
+        error: { type: string }
+        created_at: { type: string, format: date-time }
 
     Certificate:
       type: object
@@ -1591,7 +1737,7 @@ components:
 
     IPSource:
       type: object
-      required: [id, name, url, family, path, status, comment]
+      required: [id, name, url, family, path, status, comment, position, timeout_sec, last_error, fail_count]
       properties:
         id: { type: integer }
         name: { type: string, description: Display name of the source. }
@@ -1602,6 +1748,11 @@ components:
           description: Dotted JSON path to the address (e.g. `data.ip`); empty means the response body is the address itself.
         status: { type: boolean, description: Only enabled sources are probed. }
         comment: { type: string }
+        position: { type: integer, description: Walk order within the family; lower is asked first. }
+        timeout_sec: { type: integer, description: Per-source timeout; 0 uses ipdetect.timeout. }
+        last_success_at: { type: string, format: date-time, nullable: true, description: When this source last answered with an address. }
+        last_error: { type: string, description: Why the last probe failed; empty after a success. }
+        fail_count: { type: integer, description: Consecutive failed probes; reset by a success. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     IPSourceInput:
@@ -1614,6 +1765,25 @@ components:
         path: { type: string }
         status: { type: boolean }
         comment: { type: string }
+        timeout_sec: { type: integer }
+    IPSourceReorderInput:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          items: { type: integer }
+          description: "Every id of the pool, in the order the detector should walk them."
+    IPSourceProbe:
+      type: object
+      required: [ip]
+      properties:
+        ip: { type: string, description: The address the source answered with. }
+    Reordered:
+      type: object
+      required: [reordered]
+      properties:
+        reordered: { type: integer }
 
     PagedAccount:
       allOf:
@@ -1866,6 +2036,15 @@ components:
             items:
               type: array
               items: { $ref: "#/components/schemas/IPSource" }
+    PagedNotificationLog:
+      allOf:
+        - $ref: "#/components/schemas/Paged"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: "#/components/schemas/NotificationLog" }
 
     EnvelopeOfDeleted:
       allOf:
@@ -1885,6 +2064,36 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/PagedIPSource" }
+    EnvelopeOfIPSourceProbe:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/IPSourceProbe" }
+    EnvelopeOfReordered:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/Reordered" }
+    EnvelopeOfNotifyDefaults:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/NotifyDefaults" }
+    EnvelopeOfNotifyTestResult:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/NotifyTestResult" }
+    EnvelopeOfPagedNotificationLog:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/PagedNotificationLog" }
 
 security:
   - BearerAuth: []

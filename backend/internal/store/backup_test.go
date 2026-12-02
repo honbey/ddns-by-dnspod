@@ -136,7 +136,7 @@ func TestIntegrityCheckEscapesThePath(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 
-	target := filepath.Join(dir, "back?ups", "snapshot.db")
+	target := filepath.Join(dir, "back?#%ups", "snapshot.db")
 	db, err := OpenForBackup(cfg.Database.Path)
 	if err != nil {
 		t.Fatalf("OpenForBackup: %v", err)

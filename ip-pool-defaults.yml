@@ -17,12 +17,6 @@ sources:
   - name: ip.sb
     url: https://api.ip.sb/ip
     family: v4
-  - name: ipv4.ip.sb
-    url: http://ipv4.ip.sb
-    family: v4
-  - name: api-ipv4.ip.sb
-    url: http://api-ipv4.ip.sb
-    family: v4
   - name: v4.ident.me
     url: https://v4.ident.me
     family: v4

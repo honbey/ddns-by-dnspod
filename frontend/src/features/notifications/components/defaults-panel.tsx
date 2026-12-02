@@ -19,9 +19,14 @@ import { ErrorState } from '@/components/error-state'
 import { listChannels, listNotifyDefaults, saveNotifyDefaults } from '../api'
 import { eventLabelKey } from './channel-types'
 
+// Keep the whole binding, not just the two ids: the form cannot edit title,
+// tags or headers, but saving a default must not clear what an API caller set.
 type DefaultRow = {
   channel_id: number
   template_id: number
+  title: string
+  tags: string
+  headers: Record<string, string>
 }
 
 const BUILTIN = 'builtin'
@@ -54,6 +59,9 @@ export function DefaultsPanel() {
       defaultsQuery.data.notifications.map((item) => ({
         channel_id: item.channel_id,
         template_id: item.template_id,
+        title: item.title ?? '',
+        tags: item.tags ?? '',
+        headers: item.headers ?? {},
       }))
     )
   }, [defaultsQuery.data])
@@ -61,7 +69,13 @@ export function DefaultsPanel() {
   const { mutateAsync: save, isPending: saving } = useMutation({
     mutationFn: (value: DefaultRow[]) =>
       saveNotifyDefaults(
-        value.map((row) => ({ channel_id: row.channel_id, template_id: row.template_id }))
+        value.map(({ channel_id, template_id, title, tags, headers }) => ({
+          channel_id,
+          template_id,
+          title,
+          tags,
+          headers,
+        }))
       ),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['notify-defaults'] })
@@ -205,7 +219,16 @@ export function DefaultsPanel() {
             variant='outline'
             disabled={unusedChannels.length === 0}
             onClick={() =>
-              setRows([...rows, { channel_id: unusedChannels[0]?.id ?? 0, template_id: 0 }])
+              setRows([
+                ...rows,
+                {
+                  channel_id: unusedChannels[0]?.id ?? 0,
+                  template_id: 0,
+                  title: '',
+                  tags: '',
+                  headers: {},
+                },
+              ])
             }
           >
             <Plus />

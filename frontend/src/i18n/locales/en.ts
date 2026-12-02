@@ -355,7 +355,8 @@ export const en: typeof zh = {
     probeFailed: 'The source did not answer with a usable address.',
     reorderFailed: 'Could not reorder the sources.',
     timeoutLabel: 'Timeout (seconds)',
-    timeoutHint: '0 uses the global timeout; give a slow source a tighter bound of its own.',
+    timeoutHint:
+      '0 uses the global timeout; only a smaller value tightens a source. Larger values are ignored.',
     timeoutInvalid: 'Enter an integer between 0 and 300, or leave it empty.',
   },
   templates: {

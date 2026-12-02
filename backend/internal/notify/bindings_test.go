@@ -279,3 +279,44 @@ func TestDeliverSkipsWhenTheBudgetIsSpent(t *testing.T) {
 		t.Fatalf("owner = %v, want 7", rows[0].OwnerID)
 	}
 }
+
+// A SKIPPED row has to say why: the delivery page exists to answer exactly
+// that question, and a blank reason is indistinguishable from a lost write.
+func TestDeliverRecordsWhyItSkipped(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		disabled   bool
+		event      string
+		wantReason string
+	}{
+		{name: "disabled channel", disabled: true, event: model.NotifyEventDDNS, wantReason: "the channel is disabled"},
+		{name: "template for another event", event: model.NotifyEventCertificate, wantReason: "the template is for the"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testDB(t)
+			channel, template := seedChannelAndTemplate(t, db, tc.event)
+			if tc.disabled {
+				channel.Enabled = false
+				if err := db.Save(&channel).Error; err != nil {
+					t.Fatalf("disable the channel: %v", err)
+				}
+			}
+			bindings := []Loaded{{
+				Ref:      model.NotificationRef{ChannelID: channel.ID, TemplateID: template.ID},
+				Channel:  channel,
+				Template: template,
+			}}
+			msg := notifier.Message{Event: model.NotifyEventDDNS, Title: "test", Content: "test"}
+			Deliver(db, notifier.New(nil, notifier.Config{}), model.NotifyOwnerTask, 1,
+				bindings, msg, time.Now().Add(time.Minute))
+
+			var row model.NotificationLog
+			if err := db.First(&row).Error; err != nil {
+				t.Fatalf("read the log: %v", err)
+			}
+			if row.Status != model.NotifyLogSkipped || !strings.Contains(row.Error, tc.wantReason) {
+				t.Fatalf("row = %+v, want SKIPPED with %q", row, tc.wantReason)
+			}
+		})
+	}
+}

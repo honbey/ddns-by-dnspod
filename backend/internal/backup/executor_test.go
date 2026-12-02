@@ -13,8 +13,8 @@ import (
 
 	"ddns-by-dnspod/internal/config"
 	"ddns-by-dnspod/internal/model"
-	"ddns-by-dnspod/internal/notify"
 	"ddns-by-dnspod/internal/notifier"
+	"ddns-by-dnspod/internal/notify"
 	"ddns-by-dnspod/internal/store"
 )
 

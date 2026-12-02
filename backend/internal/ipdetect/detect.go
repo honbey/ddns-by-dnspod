@@ -255,6 +255,15 @@ func (d *Detector) detect(ctx context.Context, family Family) (string, error) {
 				return ip, true
 			}
 		}
+		if err != nil && ctx.Err() != nil {
+			// The caller abandoned the walk - a browser left or the process is
+			// shutting down - and the request was cut short with it. That is not
+			// the source failing; recording it would turn a restart into a strike.
+			// A timeout of the probe's own leaves ctx.Err() nil and is still a
+			// failure, reported below.
+			lastErr = err
+			return "", false
+		}
 		report(e, err)
 		lastErr = err
 		return "", false

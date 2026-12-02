@@ -2,6 +2,7 @@ package ipdetect
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -211,5 +212,57 @@ func TestValidateFamily(t *testing.T) {
 				t.Fatalf("expected error for %s", c.name)
 			}
 		})
+	}
+}
+
+// A caller giving up - a browser leaving or a shutdown - cuts the probe short.
+// The source did not fail, so it must not collect a strike.
+func TestDetectDoesNotReportCallerCancellation(t *testing.T) {
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	var reported atomic.Int32
+	d := NewFromPool(Pool{V4: []Endpoint{{ID: 7, URL: srv.URL}}}, 5)
+	d.OnResult = func(uint, error) { reported.Add(1) }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	_, err := d.Detect(ctx, V4)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Detect error = %v, want context.Canceled", err)
+	}
+	if got := reported.Load(); got != 0 {
+		t.Fatalf("OnResult called %d time(s), want none for an abandoned walk", got)
+	}
+}
+
+// A source that runs out of its own time is a failure, not an abandonment. The
+// caller's context is still live here, so the outcome must be recorded.
+func TestDetectReportsItsOwnTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	var reported atomic.Int32
+	d := NewFromPool(Pool{V4: []Endpoint{{ID: 7, URL: srv.URL}}}, 1)
+	d.OnResult = func(uint, error) { reported.Add(1) }
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := d.Detect(ctx, V4); err == nil {
+		t.Fatal("a source that timed out must fail detection")
+	}
+	if got := reported.Load(); got != 1 {
+		t.Fatalf("OnResult called %d time(s), want one for the timed-out source", got)
 	}
 }

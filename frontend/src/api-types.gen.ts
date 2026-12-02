@@ -1261,7 +1261,7 @@ export interface components {
             comment: string;
             /** @description Walk order within the family; lower is asked first. */
             position: number;
-            /** @description Per-source timeout; 0 uses ipdetect.timeout. */
+            /** @description Per-source timeout; 0 uses ipdetect.timeout. Only a value below the global timeout takes effect - a larger one is ignored. */
             timeout_sec: number;
             /**
              * Format: date-time
@@ -1285,6 +1285,7 @@ export interface components {
             path?: string;
             status?: boolean;
             comment?: string;
+            /** @description Per-source timeout; 0 uses ipdetect.timeout. Only a value below the global timeout takes effect - a larger one is ignored. */
             timeout_sec?: number;
         };
         IPSourceReorderInput: {
@@ -2613,6 +2614,7 @@ export interface operations {
             200: components["responses"]["NullData"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
         };
     };
     testChannel: {

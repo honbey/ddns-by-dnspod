@@ -61,4 +61,3 @@ func TestLoadDefaultsTheAudienceToTheClientID(t *testing.T) {
 		t.Fatalf("issuer = %q, want the trailing slash trimmed", cfg.OIDC.Issuer)
 	}
 }
-

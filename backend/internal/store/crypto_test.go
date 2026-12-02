@@ -173,13 +173,13 @@ func TestParseCipherPrefix(t *testing.T) {
 	// Base64 carries no dot, so a payload cannot spell the prefix by chance;
 	// the shapes that are close to it must still be refused.
 	closeCalls := []string{
-		"v1.",                    // no id
-		"v1.deadbee.",            // no payload
-		"v1.deadbe.f.abc",        // id too short
-		"v1.deadbeeff.abc",       // id too long
-		"v1.DEADBEEF.abc",        // uppercase is not this alphabet
-		"v1.deadbeeg.abc",        // g is not a hex character
-		"v2.deadbeef.abc",        // another version
+		"v1.",              // no id
+		"v1.deadbee.",      // no payload
+		"v1.deadbe.f.abc",  // id too short
+		"v1.deadbeeff.abc", // id too long
+		"v1.DEADBEEF.abc",  // uppercase is not this alphabet
+		"v1.deadbeeg.abc",  // g is not a hex character
+		"v2.deadbeef.abc",  // another version
 	}
 	for _, call := range closeCalls {
 		if _, _, ok := parseCipherPrefix(call); ok {

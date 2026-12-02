@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -108,25 +107,19 @@ func syncDir(dir string) error {
 	return f.Sync()
 }
 
+// dsnReadOnlyFor opens every snapshot read-only, including one with a plain
+// path: a bare path would let the driver open the check's own input for
+// writing, and a snapshot mounted read-only would fail. The file: form also
+// makes the driver decode the escapes in a path with '?', '#' or '%'.
+func dsnReadOnlyFor(path string) string {
+	return "file:" + escapeDSNPath(path) + "?mode=ro"
+}
+
 // IntegrityCheck asks SQLite whether a snapshot is a sound database - the
 // answer a backup gives to "is this copy any good?" before someone needs it.
 // The file is opened with no pragmas at all: a check that wrote anything to
 // the file it was checking would have failed at the one moment it existed to
 // reassure, and a read-only pass creates no journal files beside it.
-// dsnReadOnlyFor escapes a path the same way dsnFor does, without adding the
-// pragmas that would write to the file being checked. A backup dir with a '?'
-// or '#' in its name is ordinary; the driver would otherwise read those as
-// DSN parameters and fail a perfectly good snapshot.
-func dsnReadOnlyFor(path string) string {
-	if strings.ContainsAny(path, "?#") {
-		// The file: form makes the driver decode the escapes; a bare path
-		// would treat %3f as a literal character in the file name.
-		path = strings.NewReplacer("?", "%3f", "#", "%23").Replace(path)
-		return "file:" + path + "?mode=ro"
-	}
-	return path
-}
-
 func IntegrityCheck(path string) error {
 	db, err := sql.Open("sqlite", dsnReadOnlyFor(path))
 	if err != nil {

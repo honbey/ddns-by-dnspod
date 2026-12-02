@@ -345,7 +345,7 @@ export const zh = {
     probeFailed: '来源没有返回可用地址。',
     reorderFailed: '无法调整来源顺序。',
     timeoutLabel: '超时（秒）',
-    timeoutHint: '留空使用全局超时；单个来源太慢时可以单独收紧。',
+    timeoutHint: '留空使用全局超时；只有小于全局超时的值才会生效，更大的值无效。',
     timeoutInvalid: '请输入 0 到 300 之间的整数，或留空。',
   },
   templates: {

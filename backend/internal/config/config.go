@@ -211,6 +211,7 @@ func loadDefaultSources(path string) ([]ipdetect.DefaultSource, error) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			slog.Info("no default IP pool file, using the database pool", "path", path)
 			return nil, nil
 		}
 		return nil, fmt.Errorf("read the default IP pool %s: %w", path, err)
@@ -374,8 +375,6 @@ type Config struct {
 	API       APIConfig       `mapstructure:"api"`
 	ACME      ACMEConfig      `mapstructure:"acme"`
 	Notifier  NotifierConfig  `mapstructure:"notifier"`
-
-
 }
 
 func setDefaults(v *viper.Viper) {

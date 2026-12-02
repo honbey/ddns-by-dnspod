@@ -71,17 +71,24 @@ func (s *Store) Close() error {
 	return sqlDB.Close()
 }
 
+// escapeDSNPath protects every path that goes into a sqlite DSN. '?' and '#'
+// are URI syntax, and '%' starts an escape, so all three are encoded in one
+// pass: a layer escaped here is never escaped a second time by a caller.
+func escapeDSNPath(path string) string {
+	if !strings.ContainsAny(path, "%?#") {
+		return path
+	}
+	return strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
+}
+
 // dsnFor builds the connection string the whole package shares.
 //
 // busy_timeout avoids concurrent write lock conflicts; WAL improves read/write
-// concurrency. A path holding a "?" or "#" would be split by the DSN parser -
-// everything after it becomes a query parameter - so a database name could
-// otherwise smuggle pragmas past the ones set here.
+// concurrency. A path holding a "?", "#" or "%" would be split or decoded by
+// the DSN parser - everything after a "?" becomes a query parameter - so a
+// database name could otherwise smuggle pragmas past the ones set here.
 func dsnFor(dbPath string) string {
-	if strings.ContainsAny(dbPath, "?#") {
-		dbPath = strings.NewReplacer("?", "%3f", "#", "%23").Replace(dbPath)
-	}
-	return fmt.Sprintf("%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)", dbPath)
+	return fmt.Sprintf("%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)", escapeDSNPath(dbPath))
 }
 
 // New opens the database, loads the key and runs the versioned schema migrations
@@ -149,6 +156,12 @@ func New(cfg *config.Config) (*Store, error) {
 		ValidateUnknownMigrations: true,
 	}, schemaMigrations())
 	if err := mig.Migrate(); err != nil {
+		if errors.Is(err, gormigrate.ErrUnknownPastMigration) {
+			// A database from an intermediate build carries version ids this
+			// list no longer has. The data is disposable; saying so here is
+			// the difference between a rebuild and a dead-end error.
+			return nil, fmt.Errorf("migrate database: %w: this database was created by an intermediate build; recreate it (data is disposable)", err)
+		}
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
 

@@ -292,23 +292,27 @@ func Usage(db *gorm.DB, channelIDs, templateIDs []uint) (map[uint]int, map[uint]
 }
 
 // Send delivers one notification and reports what happened, so the caller can
-// put it in the delivery log.
+// put it in the delivery log. reason is the text for that log: a SKIPPED row
+// needs one just as much as a failed row, or the delivery page cannot answer
+// why a configured notification never went out.
 //
 // Disabled channels and a template for another event are skipped with a
 // warning: both are states the configuration allows, but silently dropping an
 // explicitly configured notification hides the reason. A reference with no
 // template (ID 0) sends the built-in message.
-func (b Loaded) Send(sender *notifier.Sender, msg notifier.Message) (string, error) {
+func (b Loaded) Send(sender *notifier.Sender, msg notifier.Message) (status, reason string, err error) {
 	if !b.Channel.Enabled {
+		reason = "the channel is disabled"
 		slog.Warn("skipping a notification bound to a disabled channel",
 			"channel", b.Channel.ID, "template", b.Template.ID, "event", msg.Event)
-		return model.NotifyLogSkipped, nil
+		return model.NotifyLogSkipped, reason, nil
 	}
 	if b.Template.ID != 0 && b.Template.Event != msg.Event {
+		reason = fmt.Sprintf("the template is for the %q event, not %q", b.Template.Event, msg.Event)
 		slog.Warn("skipping a notification whose template is for another event",
 			"channel", b.Channel.ID, "template", b.Template.ID,
-			"template_event", b.Template.Event, "event", msg.Event)
-		return model.NotifyLogSkipped, nil
+			"template_event", b.Template.Event, "event", msg.Event, "reason", reason)
+		return model.NotifyLogSkipped, reason, nil
 	}
 
 	if b.Ref.Title != "" {
@@ -324,14 +328,14 @@ func (b Loaded) Send(sender *notifier.Sender, msg notifier.Message) (string, err
 	if b.Template.ID != 0 && strings.TrimSpace(b.Template.Body) != "" {
 		body, err := notifier.Render(b.Template.Body, msg)
 		if err != nil {
-			return model.NotifyLogFailed, err
+			return model.NotifyLogFailed, err.Error(), err
 		}
 		extra.Body = body
 	}
 	if err := sender.Dispatch(b.Channel.Type, b.Channel.Config, msg, extra); err != nil {
-		return model.NotifyLogFailed, err
+		return model.NotifyLogFailed, err.Error(), err
 	}
-	return model.NotifyLogSent, nil
+	return model.NotifyLogSent, "", nil
 }
 
 // DefaultsSettingKey is the settings row holding the default bindings: the
@@ -446,10 +450,8 @@ func Deliver(db *gorm.DB, sender *notifier.Sender, ownerType string, ownerID uin
 		go func(binding Loaded) {
 			defer wg.Done()
 			defer func() { <-limit }()
-			status, sendErr := binding.Send(sender, msg)
-			var reason string
+			status, reason, sendErr := binding.Send(sender, msg)
 			if sendErr != nil {
-				reason = sendErr.Error()
 				slog.Error("could not send the notification",
 					"owner_type", ownerType,
 					"owner", ownerID,

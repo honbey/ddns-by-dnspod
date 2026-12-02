@@ -93,7 +93,10 @@ export function LogPanel() {
                     <TableCell>
                       <Badge variant={statusVariant(entry.status)}>{entry.status}</Badge>
                     </TableCell>
-                    <TableCell className='text-muted-foreground max-w-96 truncate text-xs'>
+                    <TableCell
+                      className='text-muted-foreground max-w-96 truncate text-xs'
+                      title={entry.error || undefined}
+                    >
                       {entry.error || '-'}
                     </TableCell>
                   </TableRow>

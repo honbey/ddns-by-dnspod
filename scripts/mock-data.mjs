@@ -11,14 +11,17 @@
  *
  * The database defaults to DDNS_DATABASE_PATH (data/ddns.db). The key follows
  * the server: DDNS_CRYPTO_KEY (base64 32 bytes) wins over the key file, which
- * defaults to secret.key next to the database. The key must already exist;
- * starting the server against this database once creates it.
+ * defaults to secret.key next to the database. The key file may be the current
+ * v1 JSON ring or the old single-line base64 form; in either case the seeded
+ * secrets are written in the current v1.<keyId>.<base64> ciphertext format.
+ * The key must already exist: starting the server against this database once
+ * creates it.
  *
  * The seeded tasks are enabled, so run the demo server with
  * DDNS_SCHEDULER_ENABLED=false: otherwise they try the fake credentials and
  * overwrite the curated statuses with failures.
  */
-import { createCipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -54,37 +57,49 @@ const keyPath =
   args.key ?? process.env.DDNS_CRYPTO_KEY_FILE ?? path.join(path.dirname(dbPath), 'secret.key')
 
 /**
- * The server stores credentials as base64(nonce || AES-256-GCM ciphertext ||
- * tag), keyed by the base64 32-byte key the deployment generated on first
- * start. A plain string here would fail to decrypt and the account would answer
- * 500 on every upstream call.
+ * The server encrypts credentials under the current key and stores the key id
+ * alongside them: v1.<id>.<base64 nonce+ciphertext+tag>. The id is the first
+ * eight hex digits of the key's SHA-256, so a key from the environment and the
+ * same key from the file name a value identically.
  */
+function keyWithID(encoded, source) {
+  const key = Buffer.from(encoded.trim(), 'base64')
+  if (key.length !== 32) {
+    throw new Error(`${source} should decode to 32 bytes, got ${key.length}`)
+  }
+  return { key, id: createHash('sha256').update(key).digest('hex').slice(0, 8) }
+}
+
 function keyFromEnv() {
   const raw = process.env.DDNS_CRYPTO_KEY
-  if (!raw) return null
-  const key = Buffer.from(raw.trim(), 'base64')
-  if (key.length !== 32) {
-    throw new Error(`DDNS_CRYPTO_KEY should decode to 32 bytes, got ${key.length}`)
-  }
-  return key
+  return raw ? keyWithID(raw, 'DDNS_CRYPTO_KEY') : null
 }
 
 function loadCryptoKey(file) {
   if (!existsSync(file)) {
     throw new Error(`key file ${file} not found; start the server once, pass --key, or set DDNS_CRYPTO_KEY`)
   }
-  const key = Buffer.from(readFileSync(file, 'utf8').trim(), 'base64')
-  if (key.length !== 32) {
-    throw new Error(`${file} should hold a base64 32-byte key, got ${key.length} bytes`)
+  const text = readFileSync(file, 'utf8').trim()
+  if (text.startsWith('{')) {
+    const ring = JSON.parse(text)
+    const encoded = ring.keys?.[ring.current]
+    if (ring.format !== 'v1' || !encoded) {
+      throw new Error(`${file} is not a usable v1 key file: format=${ring.format}, current=${ring.current}`)
+    }
+    // The id comes from the ring, not from re-deriving it: a future ring may
+    // hold keys whose id was recorded when it was written.
+    return { ...keyWithID(encoded, `${file} key ${ring.current}`), id: ring.current }
   }
-  return key
+  // The pre-versioning key file was one base64 line.
+  return keyWithID(text, file)
 }
 
-function sealSecret(plain, key) {
+function sealSecret(plain, crypto) {
   const nonce = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', key, nonce)
+  const cipher = createCipheriv('aes-256-gcm', crypto.key, nonce)
   const ciphertext = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
-  return Buffer.concat([nonce, ciphertext, cipher.getAuthTag()]).toString('base64')
+  const sealed = Buffer.concat([nonce, ciphertext, cipher.getAuthTag()]).toString('base64')
+  return `v1.${crypto.id}.${sealed}`
 }
 
 const TZ_OFFSET_MS = 8 * 60 * 60 * 1000
@@ -133,7 +148,7 @@ if (!process.env.DDNS_CRYPTO_KEY && !existsSync(keyPath)) {
 }
 
 const currentV4 = (await liveIPv4()) ?? '42.193.175.155'
-const cryptoKey = keyFromEnv() ?? loadCryptoKey(keyPath)
+const crypto = keyFromEnv() ?? loadCryptoKey(keyPath)
 
 const accounts = [
   {
@@ -361,7 +376,7 @@ db.exec('BEGIN')
 try {
   for (const table of [
     'ddns_history',
-    'public_ip_changes',
+    'public_ip_history',
     'certificates',
     'api_keys',
     'notify_channels',
@@ -371,19 +386,19 @@ try {
     db.exec(`DELETE FROM ${table}`)
   }
   db.exec(
-    "DELETE FROM sqlite_sequence WHERE name IN ('ddns_history','public_ip_changes','certificates','api_keys','notify_channels','ddns_tasks','accounts')"
+    "DELETE FROM sqlite_sequence WHERE name IN ('ddns_history','public_ip_history','certificates','api_keys','notify_channels','ddns_tasks','accounts')"
   )
 
   const insertAccount = db.prepare(
     'INSERT INTO accounts (id,name,secret_id,secret_key,key_hint,is_default,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)'
   )
   for (const a of accounts) {
-    insertAccount.run(a.id, a.name, a.secretId, sealSecret(a.secretPlain, cryptoKey), a.keyHint, a.isDefault, a.createdAt, a.createdAt)
+    insertAccount.run(a.id, a.name, a.secretId, sealSecret(a.secretPlain, crypto), a.keyHint, a.isDefault, a.createdAt, a.createdAt)
   }
 
   const insertTask = db.prepare(
     `INSERT INTO ddns_tasks
-      (id,account_id,domain,sub_domain,record_type,record_line,ttl,enabled,cron_expr,current_ip,ip_since,last_run_at,last_status,last_message,fail_count,notify_on_change,created_at,updated_at)
+      (id,account_id,domain,hosts,record_type,record_line,ttl,enabled,cron_expr,current_ip,ip_since,last_run_at,last_status,last_message,fail_count,notify_on_change,created_at,updated_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   )
   for (const t of tasks) {
@@ -391,7 +406,7 @@ try {
       t.id,
       t.accountId,
       t.domain,
-      t.subDomain,
+      JSON.stringify([t.subDomain]),
       t.recordType,
       t.line,
       t.ttl,
@@ -418,11 +433,29 @@ try {
     insertHistory.run(h.taskId, h.domain, h.sub, h.type, null, h.oldIp, h.newIp, h.status, h.message, h.duration, h.at)
   }
 
+  // The old change rows described an address being replaced; the current table
+  // holds one row per period with its length. Fold each change into the period
+  // it started, with the duration taken from the gap to the next one, the same
+  // way the old data was migrated. The newest period is still in place.
   const insertChange = db.prepare(
-    'INSERT INTO public_ip_changes (family,old_ip,new_ip,duration_sec,created_at) VALUES (?,?,?,?,?)'
+    'INSERT INTO public_ip_history (family,ip,duration_sec,created_at) VALUES (?,?,?,?)'
   )
-  for (const c of ipChanges) {
-    insertChange.run(c.family, c.oldIp, c.newIp, c.duration, c.at)
+  for (const family of ['v4', 'v6']) {
+    const periods = []
+    for (const [i, c] of ipChanges.filter((item) => item.family === family).entries()) {
+      if (i === 0 && c.oldIp && c.duration != null) {
+        periods.push({
+          ip: c.oldIp,
+          at: new Date(Date.parse(c.at) - c.duration * 1000).toISOString(),
+        })
+      }
+      periods.push({ ip: c.newIp, at: c.at })
+    }
+    periods.forEach((p, i) => {
+      const next = periods[i + 1]
+      const seconds = next ? Math.round((Date.parse(next.at) - Date.parse(p.at)) / 1000) : null
+      insertChange.run(family, p.ip, seconds, p.at)
+    })
   }
 
   const insertCertificate = db.prepare(
@@ -485,7 +518,7 @@ try {
 const count = (table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n
 console.log(
   `seeded ${dbPath}: accounts=${count('accounts')} tasks=${count('ddns_tasks')} history=${count('ddns_history')} ` +
-    `ip_changes=${count('public_ip_changes')} certificates=${count('certificates')} ` +
+    `ip_history=${count('public_ip_history')} certificates=${count('certificates')} ` +
     `channels=${count('notify_channels')} api_keys=${count('api_keys')}`
 )
 

@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-gormigrate/gormigrate/v2"
@@ -70,6 +71,31 @@ func TestMigrateFreshDatabase(t *testing.T) {
 	again := newMigrationStore(t, dir, "fresh.db")
 	t.Cleanup(func() { _ = again.Close() })
 	wantBaseline(t, again)
+}
+
+// A database left by an intermediate build records versions this list no
+// longer has. Startup must refuse with a message that says to rebuild, not
+// just gormigrate's generic unknown-version error.
+func TestMigrateRefusesAnIntermediateDatabase(t *testing.T) {
+	dir := t.TempDir()
+	st := newMigrationStore(t, dir, "intermediate.db")
+	if err := st.DB().Exec("INSERT INTO schema_migrations (id) VALUES (?)", "0002_task_sub_domain_to_hosts").Error; err != nil {
+		t.Fatalf("seed the old version row: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	_, err := New(&config.Config{
+		Database: config.DatabaseConfig{Path: filepath.Join(dir, "intermediate.db")},
+		Crypto:   config.CryptoConfig{KeyFile: filepath.Join(dir, "secret.key")},
+	})
+	if err == nil {
+		t.Fatal("a database with a version this build never had was accepted")
+	}
+	if !strings.Contains(err.Error(), "recreate it (data is disposable)") {
+		t.Fatalf("error = %q, want the rebuild hint", err)
+	}
 }
 
 // The version list is the extension slot for future schema changes: a step

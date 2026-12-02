@@ -2,12 +2,35 @@ package store
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"ddns-by-dnspod/internal/config"
 	"ddns-by-dnspod/internal/model"
 )
+
+// Every DSN in the package shares one escaping pass: URI syntax in a path
+// must not be read as a parameter, and an escape introduced here must not be
+// encoded a second time.
+func TestDSNPathsEscapeTheSameWay(t *testing.T) {
+	path := "data/a?b#c%d.db"
+	want := "a%3fb%23c%25d.db"
+	for name, dsn := range map[string]string{
+		"live":      dsnFor(path),
+		"read-only": dsnReadOnlyFor(path),
+	} {
+		if !strings.Contains(dsn, want) {
+			t.Errorf("%s DSN = %q, want the escaped path %q", name, dsn, want)
+		}
+	}
+	if got := dsnFor("data/plain.db"); strings.Contains(got, "%") {
+		t.Errorf("a plain path was needlessly escaped: %q", got)
+	}
+	if got := dsnReadOnlyFor("data/plain.db"); got != "file:data/plain.db?mode=ro" {
+		t.Errorf("a plain read-only path was not opened read-only: %q", got)
+	}
+}
 
 func newTestStore(t *testing.T) *Store {
 	t.Helper()

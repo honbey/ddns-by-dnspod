@@ -718,6 +718,7 @@ paths:
         "200": { $ref: "#/components/responses/NullData" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/notify/channels/{id}/test:
     parameters:
       - { $ref: "#/components/parameters/Id" }
@@ -1749,7 +1750,7 @@ components:
         status: { type: boolean, description: Only enabled sources are probed. }
         comment: { type: string }
         position: { type: integer, description: Walk order within the family; lower is asked first. }
-        timeout_sec: { type: integer, description: Per-source timeout; 0 uses ipdetect.timeout. }
+        timeout_sec: { type: integer, description: Per-source timeout; 0 uses ipdetect.timeout. Only a value below the global timeout takes effect - a larger one is ignored. }
         last_success_at: { type: string, format: date-time, nullable: true, description: When this source last answered with an address. }
         last_error: { type: string, description: Why the last probe failed; empty after a success. }
         fail_count: { type: integer, description: Consecutive failed probes; reset by a success. }
@@ -1765,7 +1766,9 @@ components:
         path: { type: string }
         status: { type: boolean }
         comment: { type: string }
-        timeout_sec: { type: integer }
+        timeout_sec:
+          type: integer
+          description: Per-source timeout; 0 uses ipdetect.timeout. Only a value below the global timeout takes effect - a larger one is ignored.
     IPSourceReorderInput:
       type: object
       required: [ids]

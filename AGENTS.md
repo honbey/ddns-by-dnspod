@@ -22,6 +22,8 @@ cd backend && go test -run TestContract ./internal/api/   # 契约门禁
 cd frontend && npm run test:e2e
 cd backend && go test -tags=e2e ./e2e/ -v
 ./bin/ddns-server -c config.yml -backup backups/ddns-$(date +%F).db
+./bin/ddns-server -c config.yml -rotate-key   # 密钥轮换: 新钥置为当前, 旧钥保留
+./bin/ddns-server -c config.yml -rekey        # 存量密文全量刷到当前钥, 幂等
 make version
 ```
 
@@ -49,7 +51,17 @@ make version
   `ddns-server -healthcheck`（探 `/api/health`），地址从配置推导，环境变量优先；
   用 `-c` 改 `server.listen` 时探针仍探默认端口。`/metrics` 由 `metrics.enabled` 控制，默认关
 - **日志**：`log/slog` 写 stderr；`server.log_format`/`server.log_level` 可调；访问日志带 `rid`/`caller`
-- **备份**：用 `-backup <path>`，与服务器同一份 `-c`；运行中拷 `ddns.db` 会丢 WAL 写入
+- **备份**：自动备份 `backup.enabled`（默认关），每次运行 `VACUUM INTO` 快照
+  （`ddns-YYYYMMDD-HHMMSS.db`，0600）-> 对**快照**跑 `PRAGMA integrity_check`（不过删掉并记失败）
+  -> 保留策略（近 N 天每天最新 1 份 + 近 M 月每月最早 1 份 + 最新一份永留）；启动先补跑一次
+  保留；失败走默认通知绑定（owner_type 为 `backup`，无默认绑定时只有日志）。保留策略只动
+  自己形状的文件。手动兜底 `-backup <path>`，与服务器同一份 `-c`；运行中拷 `ddns.db` 会丢
+  WAL 写入。启用时 `backup.schedule` 非法拒绝启动
+- **迁移**：`store/migrate.go` 是 gormigrate 版本化清单（`schema_migrations` 表），步骤单向、
+  幂等（守卫条件决定做不做），`0001_baseline` = 当前完整 schema 的 AutoMigrate，0002-0006 是
+  历史数据迁移。加迁移 = 追加新 ID，不改已发布步骤；版本表出现本构建不认识的 ID 拒绝启动
+  （`ValidateUnknownMigrations`）。`settings[app.version]` 记最后写库的二进制版本（合法
+  semver 才记，`dev` 不记不拒），库比正式二进制新时拒绝启动
 - **契约**：`backend/openapi.yml` 是载荷形状的唯一来源，`src/api-types.gen.ts` 由它生成并入库
   （CI 校验漂移）；`contract_test.go` 双向比对路由表并校验响应
 - **DDNS 执行**：按 `(账号, 域名, 地址族)` 分组，整组共享一次 IP 探测与记录列表，组内串行；
@@ -88,7 +100,9 @@ make version
   公网地址来源不在配置里（`ip_pool` 表，`Settings -> IP pool` 维护），只有
   `ipdetect.defaults_file` 指向的兜底 YAML 例外（文件缺失不算错，格式错误拒绝启动）；
   `notifier.allow_private` 能用环境变量传列表；`DDNS_CRYPTO_KEY` 优先于 `crypto.key_file`；
-  `Validate()` 只告警
+  `Validate()` 只告警；拒绝启动的硬检查在加载路径上（OIDC 必填、非回环 `AUTH_DISABLED`、
+  启用而非法的 `backup.schedule`、格式错误的 defaults 文件）。静态 / 运行时 / 秘密三类的完整
+  划分与环境变量对照在 `docs/configuration.md`，schema 与备份 / 轮换流程在 `docs/database.md`
 - **前端运行时配置**：SPA 的 `/config.json` 由服务端用 `oidc.*` + `frontend.*` + `acme.enabled`
   现算；`frontend/public/config.json` 只在非 Go 静态托管时有意义
 - **测试夹具**：`internal/api` 的 `newTestServer` 用 `:memory:`；要重开库的测试自己给路径
@@ -120,8 +134,11 @@ make version
 - `server.trusted_proxies` 默认只有回环；反代在别的网段时显式加
 - 安全头在 `middleware.SecureHeaders`（`frame-ancestors 'none'`、`object-src 'none'`、
   `font-src 'self'`），HSTS 由 `server.hsts` 控制，只在 TLS 终止于反代时开
-- 凭证（SecretKey、ntfy 密码）AES-256-GCM 落库，主密钥 `data/secret.key`（0600，必须备份）；
-  响应只给 `key_hint`
+- 凭证（SecretKey、ntfy 密码、ACME 密钥）AES-256-GCM 落库，密文格式 `v1.<keyId>.<base64>`，
+  keyId = 密钥材料 SHA-256 前 8 位 hex（密钥来自文件还是 `DDNS_CRYPTO_KEY` 都恒定）；
+  无 `v1.` 前缀的旧格式用环内各钥逐一尝试解。密钥文件是可容多钥的 JSON（v0 单行 base64
+  首读原地升级，原子写）；轮换 = `-rotate-key` -> 起服务 -> `-rekey` -> 确认后可删旧钥；
+  `-rekey` 遇解不开的值报错停止，不跳过。主密钥必须和库一起备份；响应只给 `key_hint`
 - 通知渠道默认拒绝回环/链路本地/私有/组播，校验在真正建连时（`GuardURL` +
   自定义 `DialContext`）；放行内网只能用 `notifier.allow_private`，不可做成渠道级
 

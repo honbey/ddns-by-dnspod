@@ -24,7 +24,7 @@
 | `ipdetect` | 公网 IP 探测 | `timeout` (每来源), `defaults_file` (兜底池, 缺失不报错, 格式错误拒绝启动) |
 | `scheduler` | 任务调度 | `enabled`, `fail_threshold` (连续失败几次才告警一次) |
 | `cache` | DNSPod 读缓存 | `enabled`, `domains_sec`, `records_sec`, `lines_sec` |
-| `api` | 对外 REST API 总开关 | `enabled` (关时外部调用 403, 已有 key 保留) |
+| `api` | 对外 REST API 总开关 | `enabled` (关时外部调用 503, 已有 key 保留) |
 | `acme` | 证书申请与续期 | 详见 [`certificates.md`](certificates.md) |
 | `notifier` | 通知可达范围 | `allow_private` (默认拒绝私有/链路本地/元数据地址) |
 
@@ -65,14 +65,18 @@
 | --- | --- |
 | `DDNS_SERVER_LISTEN` | `server.listen` |
 | `DDNS_SERVER_LOG_FORMAT` / `DDNS_SERVER_LOG_LEVEL` | `server.log_format` / `server.log_level` |
+| `DDNS_SERVER_HSTS` | `server.hsts` |
+| `DDNS_METRICS_ENABLED` | `metrics.enabled` |
 | `DDNS_DATABASE_PATH` | `database.path` |
 | `DDNS_BACKUP_ENABLED` / `DDNS_BACKUP_SCHEDULE` / ... | `backup.*` 全部五项 |
 | `DDNS_CRYPTO_KEY_FILE` | `crypto.key_file` |
+| `DDNS_CRYPTO_KEY` | 直接提供主密钥（base64），优先于 `crypto.key_file` |
 | `DDNS_ACME_DIRECTORY` / `DDNS_ACME_OUTPUT_DIR` | `acme.directory` / `acme.output_dir` |
 | `DDNS_SCHEDULER_FAIL_THRESHOLD` | `scheduler.fail_threshold` |
 | `DDNS_NOTIFIER_ALLOW_PRIVATE` | `notifier.allow_private` |
 
-列表型配置 (`trusted_proxies` 之外) 的环境变量值按逗号分隔解析; `server.trusted_proxies` 只能写在 YAML 里.
+列表型配置目前只有 `notifier.allow_private`：环境变量值按逗号或空白切分（两者都是分隔符）；
+`server.trusted_proxies` 只能写在 YAML 里.
 
 ### 裸名变量
 

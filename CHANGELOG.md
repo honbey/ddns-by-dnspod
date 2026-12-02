@@ -15,7 +15,7 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
   保留失败原因），保留期与历史一致；通知页新增「投递记录」标签。渠道的最近一次手工测试结果
   也写入行上（`last_test_at` / `last_test_status` / `last_test_error`）。
 - 通知并行发送：同一任务或证书的多个渠道并发发送，一个慢渠道不再耗尽整轮的发送预算。
-- IP 源健康状态：`ip_pool` 新增 `position`、`timeout_sec`、`last_success_at`、`last_error`、
+- IP 来源健康状态：`ip_pool` 新增 `position`、`timeout_sec`、`last_success_at`、`last_error`、
   `fail_count`。列表显示探测状态，来源可上下移动（`POST /settings/ip-pool/reorder`），也可
   单独测试一次（`POST /settings/ip-pool/{id}/test`，同样计入健康状态）。
 - IP 默认池：`ipdetect.defaults_file` 指向一份 YAML，某地址族在数据库里没有启用的来源时回落到
@@ -69,7 +69,9 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
   新表后删除；配置文件里仍列着的来源在首次启动时导入一次，之后只读数据库里的行。
   检测只走启用的来源，停用或删除最后一个可用来源会被拒绝，池为空时启动会告警。
   列表接口与其他列表一样分页（`page`/`page_size`）。
-- 运行结果改为任务级：返回每台主机的记录数组，而不是单条结果。
+- 运行结果改为任务级：返回每台主机的记录数组，而不是单条结果。单主机字段为
+  `host` / `result`，与历史记录一致；`/api/ip` 返回的 `family` 改为与请求参数同一套
+  `v4` / `v6`（此前成功响应回传检测器的 `A` / `AAAA`）。
 - 从 DNSPod 分组导入改为每个记录线路一条多主机任务，结果字段为 `created_hosts` /
   `skipped_hosts`。
 - `Certificate.auto_renew` 移除，改用 `renew_cron`。升级时旧开关只消费一次：`auto_renew=1`
@@ -109,6 +111,14 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
   的表头与筛选值统一（`on` / `off`），记录与域名的状态不再原样显示 `ENABLE` / `enable`。
 - 校验文案统一以句号收尾，删除重复的域名必填文案键；`certificates.nameRequired` 更名为
   `nameInvalid`（它描述的是格式，不是必填）。
+- 补齐上一轮统一遗漏：任务表的状态筛选改用 `on` / `off`，任务开关从「暂停/恢复」改为
+  「停用/启用」；渠道「最近测试」与运行状态共用 `StatusBadge`；消息模板提示不再写
+  「通知模板」；运行消息的中文补齐句号；IP 池的文案键改为 `enabledLabel` / `enabledHint`；
+  模板表空态与 IP 历史表的表头排序补齐统一写法。
+- `/api/ip` 补 `PublicIP` 契约 schema；JSON 列（hosts、header、通知绑定）共用同一套
+  编解码实现。
+- 列表表格共用同一个 `DataTableShell`：表头排序语义、加载骨架、空态与分页插槽只有一处
+  实现，各表的加载高度和空态样式不再逐页漂移。
 
 ## [2.1.0] - 2026-11-10
 

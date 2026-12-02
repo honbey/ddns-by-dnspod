@@ -98,7 +98,7 @@ export function HistoryTable({ data, total, loading, domainOptions }: HistoryTab
                 left behind. */}
             {total > data.length ? (
               <p className='text-muted-foreground text-xs'>
-                {t('history.windowNotice', { shown: data.length, total })}
+                {t('common.showingFirst', { shown: data.length, total })}
               </p>
             ) : null}
             <DataTablePagination table={table} className='mt-auto' />

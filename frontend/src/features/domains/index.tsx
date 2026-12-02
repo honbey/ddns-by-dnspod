@@ -68,7 +68,7 @@ export function Domains() {
 
   return (
     <>
-      <Header fixed>
+      <Header>
         <Search className='me-auto' />
         <ThemeSwitch />
         <ProfileDropdown />
@@ -108,11 +108,13 @@ export function Domains() {
           }
         />
 
-        {domains.isError ? (
+        {domains.isError && !domains.data ? (
           <ErrorState onRetry={() => void domains.refetch()} />
         ) : (
           <>
-            {groups.isError ? <ErrorState onRetry={() => void groups.refetch()} /> : null}
+            {groups.isError && !groups.data ? (
+              <ErrorState onRetry={() => void groups.refetch()} />
+            ) : null}
             <DomainsTable
               data={domains.data ?? []}
               loading={domains.isPending}

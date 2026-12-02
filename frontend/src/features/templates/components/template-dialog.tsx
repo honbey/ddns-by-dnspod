@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
 import { z } from 'zod'
@@ -68,8 +68,9 @@ export function TemplateDialog({
   onSubmit,
 }: TemplateDialogProps) {
   const { t } = useTranslation()
+  const schema = useMemo(() => templateSchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(templateSchema(t)),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY,
   })
 

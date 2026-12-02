@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
@@ -130,8 +130,9 @@ type TaskDialogProps = {
 export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskDialogProps) {
   const { t } = useTranslation()
   const [bindings, setBindings] = useState<BindingValue[]>([])
+  const schema = useMemo(() => taskSchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(taskSchema(t)),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY,
   })
 
@@ -424,7 +425,11 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                     <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
                       <FormLabel>{t('status.enabled')}</FormLabel>
                       <FormControl>
-                        <Switch checked={field.value} onCheckedChange={field.onChange} />
+                        <Switch
+                          name={field.name}
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
                       </FormControl>
                     </FormItem>
                   )}
@@ -436,7 +441,11 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                     <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
                       <FormLabel>{t('tasks.notifyLabel')}</FormLabel>
                       <FormControl>
-                        <Switch checked={field.value} onCheckedChange={field.onChange} />
+                        <Switch
+                          name={field.name}
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
                       </FormControl>
                     </FormItem>
                   )}

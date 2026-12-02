@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -86,8 +86,9 @@ export function AccountDialog({
   onSubmit,
 }: AccountDialogProps) {
   const { t } = useTranslation()
+  const schema = useMemo(() => accountSchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(accountSchema(t)),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY,
   })
 
@@ -168,7 +169,11 @@ export function AccountDialog({
                 <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
                   <FormLabel>{t('common.isDefault')}</FormLabel>
                   <FormControl>
-                    <Switch checked={field.value} onCheckedChange={field.onChange} />
+                    <Switch
+                      name={field.name}
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
                   </FormControl>
                 </FormItem>
               )}

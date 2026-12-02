@@ -24,6 +24,7 @@ export function RowSwitch({ checked, onToggle, label }: RowSwitchProps) {
 
   return (
     <Switch
+      name='enabled'
       checked={shown}
       disabled={pending !== null}
       onCheckedChange={() => {

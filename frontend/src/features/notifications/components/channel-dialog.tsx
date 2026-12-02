@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -130,8 +130,9 @@ export function ChannelDialog({
   onSubmit,
 }: ChannelDialogProps) {
   const { t } = useTranslation()
+  const schema = useMemo(() => channelSchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(channelSchema(t)),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY,
   })
 
@@ -384,7 +385,11 @@ export function ChannelDialog({
                       </p>
                     </div>
                     <FormControl>
-                      <Switch checked={field.value} onCheckedChange={field.onChange} />
+                      <Switch
+                        name={field.name}
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
                     </FormControl>
                   </FormItem>
                 )}
@@ -397,7 +402,11 @@ export function ChannelDialog({
                   <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
                     <FormLabel>{t('status.enabled')}</FormLabel>
                     <FormControl>
-                      <Switch checked={field.value} onCheckedChange={field.onChange} />
+                      <Switch
+                        name={field.name}
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
                     </FormControl>
                   </FormItem>
                 )}

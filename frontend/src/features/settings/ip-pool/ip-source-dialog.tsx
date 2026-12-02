@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
 import { z } from 'zod'
@@ -80,8 +80,9 @@ export function IPSourceDialog({
   onSubmit,
 }: IPSourceDialogProps) {
   const { t } = useTranslation()
+  const schema = useMemo(() => sourceSchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(sourceSchema(t)),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY,
   })
 
@@ -227,7 +228,11 @@ export function IPSourceDialog({
                       <p className='text-xs text-muted-foreground'>{t('ipPool.enabledHint')}</p>
                     </div>
                     <FormControl>
-                      <Switch checked={field.value} onCheckedChange={field.onChange} />
+                      <Switch
+                        name={field.name}
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

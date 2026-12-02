@@ -108,7 +108,7 @@ export function Accounts() {
 
   return (
     <>
-      <Header fixed>
+      <Header>
         <Search className='me-auto' />
         <ThemeSwitch />
         <ProfileDropdown />
@@ -132,7 +132,7 @@ export function Accounts() {
           }
         />
 
-        {accounts.isError ? (
+        {accounts.isError && !accounts.data ? (
           <ErrorState onRetry={() => void accounts.refetch()} />
         ) : (
           <AccountsTable

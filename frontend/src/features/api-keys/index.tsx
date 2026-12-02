@@ -110,7 +110,7 @@ export function APIKeys() {
 
   return (
     <>
-      <Header fixed>
+      <Header>
         <Search className='me-auto' />
         <ThemeSwitch />
         <ProfileDropdown />
@@ -134,7 +134,7 @@ export function APIKeys() {
           }
         />
 
-        {keys.isError ? (
+        {keys.isError && !keys.data ? (
           <ErrorState onRetry={() => void keys.refetch()} />
         ) : (
           <APIKeysTable

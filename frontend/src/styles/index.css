@@ -140,6 +140,12 @@
   }
 }
 
+/* Only the bordered shell opts back into the last row's separator, and only
+   when short rows leave space below it. */
+.show-tail-border [data-slot='table-body'] tr:last-child {
+  border-bottom-width: 1px;
+}
+
 /* Slower and lower-contrast than animate-pulse, so a loading page stays calm. */
 .skeleton-quiet {
   animation: skeleton-breathe 1.8s ease-in-out infinite;

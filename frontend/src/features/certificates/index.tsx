@@ -170,7 +170,7 @@ export function Certificates() {
 
   return (
     <>
-      <Header fixed>
+      <Header>
         <Search className='me-auto' />
         <ThemeSwitch />
         <ProfileDropdown />
@@ -202,7 +202,7 @@ export function Certificates() {
           </Alert>
         )}
 
-        {certificates.isError ? (
+        {certificates.isError && !certificates.data ? (
           <ErrorState onRetry={() => void certificates.refetch()} />
         ) : (
           <CertificatesTable

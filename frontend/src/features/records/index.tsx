@@ -153,8 +153,8 @@ export function Records() {
       const failed = result.failed?.length ?? 0
       toast.success(
         failed
-          ? `${done} created, ${failed} failed`
-          : `${done} record${done === 1 ? '' : 's'} created`
+          ? t('records.createdPartial', { done, failed })
+          : t(done === 1 ? 'records.createdOne' : 'records.created', { count: done })
       )
     },
     onError: (error) => handleServerError(error, t('records.createFailed')),
@@ -174,7 +174,7 @@ export function Records() {
 
   return (
     <>
-      <Header fixed>
+      <Header>
         <Search className='me-auto' />
         <ThemeSwitch />
         <ProfileDropdown />
@@ -202,7 +202,7 @@ export function Records() {
               </Breadcrumb>
               <span className='text-xs text-muted-foreground'>
                 {records.length < total
-                  ? t('records.showingFirst', { shown: records.length, total })
+                  ? t('common.showingFirst', { shown: records.length, total })
                   : total === 1
                     ? t('records.countOne')
                     : t('records.count', { total })}
@@ -229,7 +229,7 @@ export function Records() {
           }
         />
 
-        {recordsQuery.isError ? (
+        {recordsQuery.isError && !recordsQuery.data ? (
           <ErrorState onRetry={() => void recordsQuery.refetch()} />
         ) : (
           <RecordsTable
@@ -289,7 +289,7 @@ export function Records() {
         isLoading={removingPending}
         title={
           removing?.length === 1
-            ? t('records.deleteOne', { host: removing[0]?.sub_domain ?? '' })
+            ? t('common.deleteOne', { name: removing[0]?.sub_domain ?? '' })
             : t('records.deleteMany', { count: removing?.length ?? 0 })
         }
         desc={t('records.deleteDescription')}

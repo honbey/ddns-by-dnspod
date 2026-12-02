@@ -55,6 +55,7 @@ function asInput(task: DDNSTask): TaskInput {
  * limit, wide enough that a long list still finishes in one sitting.
  */
 const RUN_CONCURRENCY = 4
+const BULK_CONCURRENCY = 4
 
 /**
  * The list of hosts this deployment keeps pointed at itself.
@@ -174,9 +175,24 @@ export function Tasks() {
 
   const { mutateAsync: remove, isPending: removingPending } = useMutation({
     mutationFn: async (ids: number[]) => {
-      for (const id of ids) await deleteTask(id)
+      let deleted = 0
+      let failed = 0
+      await mapBounded(ids, BULK_CONCURRENCY, async (id) => {
+        try {
+          await deleteTask(id)
+          deleted += 1
+        } catch {
+          failed += 1
+        }
+      })
+      return { deleted, failed }
     },
-    onSuccess: () => toast.success(t('tasks.removed')),
+    onSuccess: ({ deleted, failed }) => {
+      if (deleted === 0 && failed === 0) return
+      if (failed === 0) toast.success(t('tasks.removed'))
+      else if (deleted === 0) toast.error(t('tasks.removeFailed'))
+      else toast.warning(t('tasks.removedPartial', { deleted, failed }))
+    },
     onSettled: async () => {
       // Runs on failure too; see removeSelected in records for the reasoning.
       await invalidate()
@@ -199,7 +215,7 @@ export function Tasks() {
 
   return (
     <>
-      <Header fixed>
+      <Header>
         <Search className='me-auto' />
         <ThemeSwitch />
         <ProfileDropdown />
@@ -236,7 +252,7 @@ export function Tasks() {
           }
         />
 
-        {tasksQuery.isError ? (
+        {tasksQuery.isError && !tasksQuery.data ? (
           <ErrorState onRetry={() => void tasksQuery.refetch()} />
         ) : (
           <TasksTable
@@ -246,9 +262,13 @@ export function Tasks() {
             actions={actions}
             onBulkRun={(selected) => void runMany(selected.map((task) => task.id))}
             onBulkSetEnabled={(selected, enabled) =>
-              selected
-                .filter((task) => task.enabled !== enabled)
-                .forEach((task) => void toggle(task).catch(swallowReportedError))
+              void mapBounded(
+                selected.filter((task) => task.enabled !== enabled),
+                BULK_CONCURRENCY,
+                async (task) => {
+                  await toggle(task).catch(swallowReportedError)
+                }
+              )
             }
             onBulkDelete={setRemoving}
           />
@@ -278,7 +298,7 @@ export function Tasks() {
         isLoading={removingPending}
         title={
           removing?.length === 1
-            ? t('tasks.stopWatching', {
+            ? t('tasks.removeOne', {
                 host: removing[0] ? hostLabel(removing[0]) : '',
               })
             : t('tasks.removeMany', { count: removing?.length ?? 0 })

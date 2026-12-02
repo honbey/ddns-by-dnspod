@@ -476,6 +476,7 @@ export function RecordDialog({
                     </div>
                     <FormControl>
                       <Switch
+                        name={field.name}
                         checked={field.value === 'ENABLE'}
                         onCheckedChange={(checked) =>
                           field.onChange(checked ? 'ENABLE' : 'DISABLE')

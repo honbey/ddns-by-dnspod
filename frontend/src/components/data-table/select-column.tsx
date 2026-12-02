@@ -13,6 +13,7 @@ export function selectColumn<T>(t: TFunction): ColumnDef<T> {
     id: 'select',
     header: ({ table }) => (
       <Checkbox
+        name='select-all'
         checked={
           table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')
         }
@@ -23,6 +24,7 @@ export function selectColumn<T>(t: TFunction): ColumnDef<T> {
     ),
     cell: ({ row }) => (
       <Checkbox
+        name='select-row'
         checked={row.getIsSelected()}
         onCheckedChange={(value) => row.toggleSelected(!!value)}
         aria-label={t('common.selectRow')}

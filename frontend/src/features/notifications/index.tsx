@@ -193,7 +193,7 @@ export function ChannelsPanel() {
         </Button>
       </TabActions>
 
-      {channelsQuery.isError ? (
+      {channelsQuery.isError && !channelsQuery.data ? (
         <ErrorState onRetry={() => void channelsQuery.refetch()} />
       ) : (
         <ChannelsTable
@@ -292,7 +292,7 @@ export function Notifications() {
 
   return (
     <>
-      <Header fixed>
+      <Header>
         <Search className='me-auto' />
         <ThemeSwitch />
         <ProfileDropdown />

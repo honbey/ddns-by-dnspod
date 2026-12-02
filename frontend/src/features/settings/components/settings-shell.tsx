@@ -28,7 +28,7 @@ type SettingsShellProps = {
 export function SettingsShell({ title, subtitle, items }: SettingsShellProps) {
   return (
     <>
-      <Header fixed>
+      <Header>
         <Search className='me-auto' />
         <ThemeSwitch />
         <ProfileDropdown />

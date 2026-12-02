@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
@@ -84,8 +84,9 @@ type APIKeyDialogProps = {
  */
 export function APIKeyDialog({ open, onOpenChange, apiKey, saving, onSubmit }: APIKeyDialogProps) {
   const { t } = useTranslation()
+  const schema = useMemo(() => keySchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(keySchema(t)),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY,
   })
 
@@ -217,7 +218,11 @@ export function APIKeyDialog({ open, onOpenChange, apiKey, saving, onSubmit }: A
                 <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
                   <FormLabel>{t('status.enabled')}</FormLabel>
                   <FormControl>
-                    <Switch checked={field.value} onCheckedChange={field.onChange} />
+                    <Switch
+                      name={field.name}
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
                   </FormControl>
                 </FormItem>
               )}

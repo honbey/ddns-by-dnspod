@@ -112,6 +112,7 @@ export function DataTablePagination<TData>({
           </Button>
 
           <Input
+            name='page'
             type='text'
             inputMode='numeric'
             value={pageInput}

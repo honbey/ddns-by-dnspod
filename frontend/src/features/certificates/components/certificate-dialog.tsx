@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
@@ -155,8 +155,9 @@ export function CertificateDialog({
   // The shortcuts name the hour the deployment checks at, not a second copy of
   // it: clicking one must not move a schedule to another hour.
   const presets = certificateCronPresets(defaultRenewHour())
+  const schema = useMemo(() => certificateSchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(certificateSchema(t)),
+    resolver: zodResolver(schema),
     defaultValues: emptyValues(),
   })
 
@@ -407,7 +408,11 @@ export function CertificateDialog({
                         </FieldHelp>
                       </div>
                       <FormControl>
-                        <Switch checked={field.value} onCheckedChange={field.onChange} />
+                        <Switch
+                          name={field.name}
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
                       </FormControl>
                     </FormItem>
                   )}

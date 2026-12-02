@@ -76,7 +76,7 @@ export function TemplatesPanel() {
         </Button>
       </TabActions>
 
-      {templatesQuery.isError ? (
+      {templatesQuery.isError && !templatesQuery.data ? (
         <ErrorState onRetry={() => void templatesQuery.refetch()} />
       ) : (
         <TemplatesTable data={templates} loading={templatesQuery.isPending} actions={actions} />

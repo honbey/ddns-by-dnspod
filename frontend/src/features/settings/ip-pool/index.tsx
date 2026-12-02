@@ -136,7 +136,7 @@ export function SettingsIPPool() {
 
   return (
     <>
-      <Header fixed>
+      <Header>
         <Search className='me-auto' />
         <ThemeSwitch />
         <ProfileDropdown />
@@ -160,7 +160,7 @@ export function SettingsIPPool() {
           }
         />
 
-        {query.isError ? (
+        {query.isError && !query.data ? (
           <ErrorState onRetry={() => void query.refetch()} />
         ) : (
           <IPSourceTable

@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useRef } from 'react'
+import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { type Table, flexRender } from '@tanstack/react-table'
 import {
   Table as TableComponent,
@@ -48,10 +48,44 @@ export function DataTableShell<TData>({
   if (!loading && rows.length > 0 && initialRows.current === null) {
     initialRows.current = new Set(rows.map((row) => row.id))
   }
+
+  // The global table body hides the last row's border to avoid a double line
+  // with the container. Restore it only when short rows leave empty space
+  // below, so the end of the list is still visible.
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const [tailBorder, setTailBorder] = useState(false)
+  useLayoutEffect(() => {
+    const container = containerRef.current
+    if (!container || loading) return
+    const update = () => {
+      const lastRow = container.querySelector('tbody tr:last-child')
+      if (!lastRow) {
+        setTailBorder(false)
+        return
+      }
+      const gap = container.getBoundingClientRect().bottom - lastRow.getBoundingClientRect().bottom
+      // Hysteresis: turning the border on adds 1px to the last row, which
+      // shrinks the gap again; without it the state oscillates at the
+      // threshold. Row height can change without the container resizing,
+      // so the body is observed too.
+      setTailBorder((prev) => (prev ? gap > 2 : gap > 4))
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(container)
+    const body = container.querySelector('tbody')
+    if (body) observer.observe(body)
+    return () => observer.disconnect()
+  }, [loading, rows.length])
+
   return (
-    <div className='flex min-h-0 flex-1 flex-col'>
+    <div className='flex min-h-0 flex-1 flex-col gap-4'>
       <TableComponent
-        containerClassName='min-h-0 flex-1 rounded-md border'
+        containerRef={containerRef}
+        containerClassName={cn(
+          'min-h-0 flex-1 rounded-md border',
+          tailBorder && 'show-tail-border'
+        )}
         className={showEmptyState ? 'h-full' : undefined}
       >
         <TableHeader sticky>
@@ -128,7 +162,7 @@ export function DataTableShell<TData>({
           )}
         </TableBody>
       </TableComponent>
-      {footer}
+      {footer ? <div className='flex flex-col gap-2'>{footer}</div> : null}
     </div>
   )
 }

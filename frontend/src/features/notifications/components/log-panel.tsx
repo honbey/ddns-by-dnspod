@@ -45,7 +45,7 @@ export function LogPanel() {
         </Button>
       </TabActions>
 
-      {query.isError ? (
+      {query.isError && !query.data ? (
         <ErrorState onRetry={() => void query.refetch()} />
       ) : (
         <div className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border'>

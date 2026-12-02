@@ -950,15 +950,18 @@ export interface components {
             hosts: string[];
             record_type: string;
             record_line: string;
+            /** @default 600 */
             ttl: number;
+            /** @default true */
             enabled: boolean;
             cron_expr: string;
             current_ip: string;
-            ip_since?: string | null;
-            last_run_at?: string | null;
+            ip_since: string | null;
+            last_run_at: string | null;
             last_status: string;
             last_message: string;
             fail_count: number;
+            /** @default true */
             notify_on_change: boolean;
             notifications: components["schemas"]["NotifyBindingView"][];
             created_at: string;
@@ -975,9 +978,12 @@ export interface components {
              */
             record_type?: "A" | "AAAA";
             record_line?: string;
+            /** @description On create, 0 uses 600; on update, 0 keeps the stored value. */
             ttl?: number;
+            /** @description On create, omitted means true; on update, omitted keeps the stored value. */
             enabled?: boolean;
             cron_expr?: string;
+            /** @description On create, omitted means true; on update, omitted keeps the stored value. */
             notify_on_change?: boolean;
             /** @description Omitted keeps the stored bindings on update; a new task starts with none. */
             notifications?: components["schemas"]["NotifyBindingInput"][];
@@ -1083,7 +1089,7 @@ export interface components {
              * Format: date-time
              * @description When the channel was last tested; null when it never was.
              */
-            last_test_at?: string | null;
+            last_test_at: string | null;
             /**
              * @description Outcome of the last test; empty when the channel was never tested.
              * @enum {string}
@@ -1097,6 +1103,7 @@ export interface components {
         ChannelInput: {
             name: string;
             type: string;
+            /** @description On create, omitted means true; on update, omitted keeps the stored value. */
             enabled?: boolean;
             config: {
                 [key: string]: unknown;
@@ -1150,8 +1157,11 @@ export interface components {
             /** @description 0 means the built-in message, not a missing row. */
             template_id: number;
             template_name: string;
-            /** @description ddns, certificate, or empty when the binding names no template; the event is decided when a message is sent. */
-            template_event: string;
+            /**
+             * @description ddns, certificate, or empty when the binding names no template; the event is decided when a message is sent.
+             * @enum {string}
+             */
+            template_event: "ddns" | "certificate" | "";
             title: string;
             tags: string;
             headers: {
@@ -1203,10 +1213,11 @@ export interface components {
             renew_cron: string;
             /** @description Days before expiry to renew; 0 uses acme.renew_before_days. */
             renew_before_days: number;
+            /** @default true */
             notify_on_issue: boolean;
             notifications: components["schemas"]["NotifyBindingView"][];
-            last_issued_at?: string | null;
-            not_after?: string | null;
+            last_issued_at: string | null;
+            not_after: string | null;
             last_status: string;
             last_message: string;
             fail_count: number;
@@ -1221,6 +1232,7 @@ export interface components {
             output_dir?: string;
             renew_cron?: string;
             renew_before_days?: number;
+            /** @description On create, omitted means true; on update, omitted keeps the stored value. */
             notify_on_issue?: boolean;
             /** @description Omitted keeps the stored bindings on update; a new certificate starts with none. */
             notifications?: components["schemas"]["NotifyBindingInput"][];
@@ -1232,7 +1244,7 @@ export interface components {
             domain: string;
             account_id: number;
             enabled: boolean;
-            last_used_at?: string | null;
+            last_used_at: string | null;
             created_at: string;
             updated_at: string;
         };
@@ -1256,7 +1268,10 @@ export interface components {
             family: "v4" | "v6";
             /** @description Dotted JSON path to the address (e.g. `data.ip`); empty means the response body is the address itself. */
             path: string;
-            /** @description Only enabled sources are probed. */
+            /**
+             * @description Only enabled sources are probed.
+             * @default true
+             */
             status: boolean;
             comment: string;
             /** @description Walk order within the family; lower is asked first. */
@@ -1267,15 +1282,15 @@ export interface components {
              * Format: date-time
              * @description When this source last answered with an address.
              */
-            last_success_at?: string | null;
+            last_success_at: string | null;
             /** @description Why the last probe failed; empty after a success. */
             last_error: string;
             /** @description Consecutive failed probes; reset by a success. */
             fail_count: number;
             /** Format: date-time */
-            created_at?: string;
+            created_at: string;
             /** Format: date-time */
-            updated_at?: string;
+            updated_at: string;
         };
         IPSourceInput: {
             name: string;

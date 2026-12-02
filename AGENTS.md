@@ -68,7 +68,7 @@ make version
   以 DNSPod 真实记录为准，同主机同类型同线路只取第一条；探测源逐个尝试；失败只在首次写历史，
   SKIP 不写历史；通知按任务聚合（`buildRunMessage`，一个任务一条消息），整组结束统一发，
   同一任务的多渠道并行发送
-- **IP 源与默认池**：`ip_pool` 表是首选来源，按 `position` 排序（`POST /settings/ip-pool/reorder`
+- **IP 来源与默认池**：`ip_pool` 表是首选来源，按 `position` 排序（`POST /settings/ip-pool/reorder`
   一次重排）；某族没有启用的行时回落到 `ipdetect.defaults_file`（YAML，仓库根目录的
   `ip-pool-defaults.yml` 就是这份列表，直接编辑；镜像内置同路径），数据库永远优先于文件。每次真实探测
   回写 `last_success_at`/`last_error`/`fail_count`（默认池没有行，不记录）；`POST
@@ -88,7 +88,7 @@ make version
   删账号的引用检查在 `deleteAccount`（任务 + 证书），外键是兜底
 - **证书**：`internal/acme` 只做 DNS-01，TXT 记录复用 `internal/dnspod` 与所选账号；文件写
   `<acme.output_dir>/<子目录>/{cert,chain,fullchain,privkey}.pem`（certbot 命名，临时文件 + rename，
-  私钥权限 `acme.key_mode` 默认 0600，链为空时删掉上一轮 `chain.pem`）；签发后台执行，
+  私钥权限 `acme.key_mode` 默认 0600，链为空时删掉上一轮 `chain.pem`）；申请后台执行，
   `last_status`（RUNNING -> OK/FAIL）是 UI 唯一进度（接口 202）；ACME 账号密钥加密存
   `settings` 表键 `acme.account`（按 directory 分条）；删证书不碰磁盘；`/config.json` 下发
   `acmeEnabled`（= `acme.enabled`），前端据此隐藏入口，服务端 503 是唯一权威

@@ -1362,7 +1362,7 @@ components:
 
     DDNSTask:
       type: object
-      required: [id, account_id, domain, hosts, record_type, record_line, ttl, enabled, cron_expr, current_ip, last_status, last_message, fail_count, notify_on_change, notifications, created_at, updated_at]
+      required: [id, account_id, domain, hosts, record_type, record_line, ttl, enabled, cron_expr, current_ip, ip_since, last_run_at, last_status, last_message, fail_count, notify_on_change, notifications, created_at, updated_at]
       properties:
         id: { type: integer }
         account_id: { type: integer }
@@ -1373,8 +1373,8 @@ components:
           description: Subdomains this one task keeps pointed at the same address; @ is the apex.
         record_type: { type: string }
         record_line: { type: string }
-        ttl: { type: integer }
-        enabled: { type: boolean }
+        ttl: { type: integer, default: 600 }
+        enabled: { type: boolean, default: true }
         cron_expr: { type: string }
         current_ip: { type: string }
         ip_since: { type: string, nullable: true }
@@ -1382,7 +1382,7 @@ components:
         last_status: { type: string }
         last_message: { type: string }
         fail_count: { type: integer }
-        notify_on_change: { type: boolean }
+        notify_on_change: { type: boolean, default: true }
         notifications:
           type: array
           items: { $ref: "#/components/schemas/NotifyBindingView" }
@@ -1402,10 +1402,10 @@ components:
           description: Subdomains kept pointed at the same address; an empty string means @.
         record_type: { type: string, enum: [A, AAAA], description: Only address records are kept up to date. }
         record_line: { type: string }
-        ttl: { type: integer }
-        enabled: { type: boolean }
+        ttl: { type: integer, description: "On create, 0 uses 600; on update, 0 keeps the stored value." }
+        enabled: { type: boolean, description: "On create, omitted means true; on update, omitted keeps the stored value." }
         cron_expr: { type: string }
-        notify_on_change: { type: boolean }
+        notify_on_change: { type: boolean, description: "On create, omitted means true; on update, omitted keeps the stored value." }
         notifications:
           type: array
           items: { $ref: "#/components/schemas/NotifyBindingInput" }
@@ -1533,7 +1533,7 @@ components:
 
     NotifyChannel:
       type: object
-      required: [id, name, type, enabled, config, last_test_status, last_test_error, created_at, updated_at]
+      required: [id, name, type, enabled, config, last_test_at, last_test_status, last_test_error, created_at, updated_at]
       properties:
         id: { type: integer }
         name: { type: string }
@@ -1551,7 +1551,7 @@ components:
       properties:
         name: { type: string }
         type: { type: string }
-        enabled: { type: boolean }
+        enabled: { type: boolean, description: "On create, omitted means true; on update, omitted keeps the stored value." }
         config: { type: object, additionalProperties: true }
     NotifyTemplate:
       type: object
@@ -1616,6 +1616,7 @@ components:
         template_name: { type: string }
         template_event:
           type: string
+          enum: [ddns, certificate, '']
           description: "ddns, certificate, or empty when the binding names no template; the event is decided when a message is sent."
         title: { type: string }
         tags: { type: string }
@@ -1661,7 +1662,7 @@ components:
 
     Certificate:
       type: object
-      required: [id, name, account_id, domains, key_type, output_dir, output_path, renew_cron, renew_before_days, notify_on_issue, notifications, last_status, last_message, fail_count, created_at, updated_at]
+      required: [id, name, account_id, domains, key_type, output_dir, output_path, renew_cron, renew_before_days, notify_on_issue, notifications, last_issued_at, not_after, last_status, last_message, fail_count, created_at, updated_at]
       properties:
         id: { type: integer }
         name: { type: string }
@@ -1676,7 +1677,7 @@ components:
         renew_before_days:
           type: integer
           description: Days before expiry to renew; 0 uses acme.renew_before_days.
-        notify_on_issue: { type: boolean }
+        notify_on_issue: { type: boolean, default: true }
         notifications:
           type: array
           items: { $ref: "#/components/schemas/NotifyBindingView" }
@@ -1698,7 +1699,7 @@ components:
         output_dir: { type: string }
         renew_cron: { type: string }
         renew_before_days: { type: integer }
-        notify_on_issue: { type: boolean }
+        notify_on_issue: { type: boolean, description: "On create, omitted means true; on update, omitted keeps the stored value." }
         notifications:
           type: array
           items: { $ref: "#/components/schemas/NotifyBindingInput" }
@@ -1706,7 +1707,7 @@ components:
 
     APIKey:
       type: object
-      required: [id, name, key_prefix, domain, account_id, enabled, created_at, updated_at]
+      required: [id, name, key_prefix, domain, account_id, enabled, last_used_at, created_at, updated_at]
       properties:
         id: { type: integer }
         name: { type: string }
@@ -1738,7 +1739,7 @@ components:
 
     IPSource:
       type: object
-      required: [id, name, url, family, path, status, comment, position, timeout_sec, last_error, fail_count]
+      required: [id, name, url, family, path, status, comment, position, timeout_sec, last_success_at, last_error, fail_count, created_at, updated_at]
       properties:
         id: { type: integer }
         name: { type: string, description: Display name of the source. }
@@ -1747,7 +1748,7 @@ components:
         path:
           type: string
           description: Dotted JSON path to the address (e.g. `data.ip`); empty means the response body is the address itself.
-        status: { type: boolean, description: Only enabled sources are probed. }
+        status: { type: boolean, default: true, description: Only enabled sources are probed. }
         comment: { type: string }
         position: { type: integer, description: Walk order within the family; lower is asked first. }
         timeout_sec: { type: integer, description: Per-source timeout; 0 uses ipdetect.timeout. Only a value below the global timeout takes effect - a larger one is ignored. }

@@ -40,9 +40,11 @@ const ALLOWED_IDENTICAL = new Set<string>([
   'certificates.namePlaceholder',
   'apiKeys.domainPlaceholder',
   'ipPool.urlPlaceholder',
-  // Product terms: they are written this way in both languages.
+  // Product terms and short labels: a string under four consecutive letters
+  // escapes the sampler below, so name them explicitly.
   'accounts.secretIdLabel',
   'accounts.secretKeyLabel',
+  'apiKeys.apiKeyLabel',
   'notifications.serverPlaceholder',
   'notifications.addressPlaceholder',
   'notifications.topicPlaceholder',

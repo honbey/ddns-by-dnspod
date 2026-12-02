@@ -325,7 +325,7 @@ func (s *Server) listTasks(c *gin.Context) {
 	}
 
 	var tasks []model.DDNSTask
-	err := q.Preload("Account").Order("id").
+	err := q.Order("id").
 		Offset(params.offset()).
 		Limit(params.PageSize).
 		Find(&tasks).Error
@@ -378,7 +378,7 @@ func (s *Server) getTask(c *gin.Context) {
 		return
 	}
 	var task model.DDNSTask
-	if err := s.store.DB().Preload("Account").First(&task, id).Error; err != nil {
+	if err := s.store.DB().First(&task, id).Error; err != nil {
 		notFound(c, "task not found")
 		return
 	}
@@ -623,7 +623,7 @@ func (s *Server) updateTask(c *gin.Context) {
 	// Read the row back: the runtime columns are written by the scheduler and the
 	// executor in parallel, so echoing the struct we started from reports stale values.
 	var updated model.DDNSTask
-	if err := s.store.DB().Preload("Account").First(&updated, task.ID).Error; err != nil {
+	if err := s.store.DB().First(&updated, task.ID).Error; err != nil {
 		serverError(c, err)
 		return
 	}

@@ -64,7 +64,6 @@ func MaskSecret(secret string) string {
 type DDNSTask struct {
 	ID             uint       `json:"id" gorm:"primarykey"`
 	AccountID      uint       `json:"account_id" gorm:"index;not null"`
-	Account        *Account   `json:"account,omitempty" gorm:"foreignKey:AccountID;references:ID"`
 	Domain         string     `json:"domain" gorm:"size:128;not null"`
 	Hosts          HostList   `json:"hosts" gorm:"type:text"`
 	RecordType     string     `json:"record_type" gorm:"size:16;not null;default:'A'"`

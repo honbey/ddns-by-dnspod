@@ -10,13 +10,13 @@
 | 域名解析管理 | 记录的增删改查、批量新增/删除、启用暂停、线路选择，可替代 DNSPod 控制台 |
 | DDNS 任务 | 每个任务独立配置域名、主机记录、类型、线路、cron 周期，支持手动触发 |
 | 变更历史 | 记录每次 IP 变更，统计旧 IP 的实际存活时长并可视化 |
-| 证书 | 用 Let's Encrypt 签发与自动续期（DNS-01 走已有 DNSPod 账号，无需对外开端口），文件按 certbot 命名落到挂载目录供其他 TLS 应用读取 |
+| 证书 | 用 Let's Encrypt 申请与自动续期（DNS-01 走已有 DNSPod 账号，无需对外开端口），文件按 certbot 命名落到挂载目录供其他 TLS 应用读取 |
 | 通知渠道 | ntfy 与通用 webhook（覆盖钉钉、企业微信、Telegram 等），支持自定义模板与请求头 |
 | 通知路由 | 任务/证书可绑定渠道，没绑定的走默认渠道；每次投递（含失败原因）都留在投递记录里 |
 | IP 来源 | 数据库维护、可单独测试、可排序、显示探测健康；`ipdetect.defaults_file` 为空的地址族提供 YAML 兜底 |
 | 多账号 | 支持多个腾讯云账号，凭证 AES-256-GCM 加密存储 |
 | API Key | 供脚本调用的对外 REST API，限定单个域名或用 `*` 覆盖该账号全部域名，明文仅创建时返回一次 |
-| 界面语言 | 中英双语，账户菜单里切换，选择记在本地；中文是源码里的源字典，英文为译文 |
+| 界面语言 | 中英双语，账号菜单里切换，选择记在本地；中文是源码里的源字典，英文为译文 |
 
 ## 部署（Docker）
 
@@ -103,7 +103,7 @@ nginx 只需普通反代，无需鉴权配置。
 
 ## 证书（Let's Encrypt）
 
-证书的签发与续期、文件布局、权限与注意事项见 [`docs/certificates.md`](docs/certificates.md)。
+证书的申请与续期、文件布局、权限与注意事项见 [`docs/certificates.md`](docs/certificates.md)。
 
 ## 本地开发
 
@@ -134,7 +134,7 @@ make build         # 产出 bin/ddns-server
 backend/                    Go 后端
   cmd/server/               程序入口与首次启动引导
   internal/
-    acme/                   ACME（Let's Encrypt）签发与续期
+    acme/                   ACME（Let's Encrypt）申请与续期
     api/                    HTTP 接口与鉴权中间件
     auth/                   Bearer 令牌校验（JWKS 验签，opaque 回落 userinfo）
     backup/                 定时快照、完整性校验与保留策略
@@ -186,10 +186,10 @@ POST   /api/notify/channels/:id/test             发送测试消息
 GET/PUT /api/notify/defaults                     默认通知绑定
 GET    /api/notify/log                           投递记录
 GET/POST/PUT/DELETE /api/settings/ip-pool[/:id]  IP 来源
-POST   /api/settings/ip-pool/:id/test            测试单个来源
-POST   /api/settings/ip-pool/reorder             调整来源顺序
+POST   /api/settings/ip-pool/:id/test            测试单个 IP 来源
+POST   /api/settings/ip-pool/reorder             调整 IP 来源顺序
 GET/POST/PUT/DELETE /api/certificates[/:id]      证书管理
-POST   /api/certificates/:id/issue               立即签发/续期（后台执行，返回 202，看 last_status）
+POST   /api/certificates/:id/issue               立即申请/续期（后台执行，返回 202，看 last_status）
 GET/POST/PUT/DELETE /api/keys[/:id]              API Key 管理
 
 # 对外 REST API（/api/v1），使用 API Key 鉴权

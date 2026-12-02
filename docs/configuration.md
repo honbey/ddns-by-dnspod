@@ -25,7 +25,7 @@
 | `scheduler` | 任务调度 | `enabled`, `fail_threshold` (连续失败几次才告警一次) |
 | `cache` | DNSPod 读缓存 | `enabled`, `domains_sec`, `records_sec`, `lines_sec` |
 | `api` | 对外 REST API 总开关 | `enabled` (关时外部调用 403, 已有 key 保留) |
-| `acme` | 证书签发与续期 | 详见 [`certificates.md`](certificates.md) |
+| `acme` | 证书申请与续期 | 详见 [`certificates.md`](certificates.md) |
 | `notifier` | 通知可达范围 | `allow_private` (默认拒绝私有/链路本地/元数据地址) |
 
 ## 运行时配置 (在数据库里)
@@ -38,7 +38,7 @@
 | 通知渠道 / 模板 | `notify_channels` / `notify_templates` | 设置 - 通知 |
 | 默认通知绑定 | `settings[notify.defaults]` | 设置 - 通知 (没绑定自己的任务与证书走这里) |
 | 投递记录 | `notification_log` | 设置 - 通知 |
-| ACME 账号密钥 | `settings[acme.account]` | 随证书签发自动注册 |
+| ACME 账号密钥 | `settings[acme.account]` | 随证书申请自动注册 |
 | 证书 | `certificates` | 证书页 |
 | API Key | `api_keys` | 设置 - API Key |
 | 最近写库的二进制版本 | `settings[app.version]` | 无 (诊断用) |

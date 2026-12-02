@@ -21,6 +21,12 @@ const (
 	ChannelWebhook = "webhook"
 )
 
+// Outcomes of the manual test of a channel.
+const (
+	ChannelTestOK   = "OK"
+	ChannelTestFAIL = "FAIL"
+)
+
 // Account holds Tencent Cloud API credentials. SecretKey is stored encrypted and never serialized.
 type Account struct {
 	ID        uint      `json:"id" gorm:"primarykey"`
@@ -149,13 +155,19 @@ const (
 // NotifyChannel is a notification channel. Config holds type specific JSON:
 // only the transport settings live here, never the message.
 type NotifyChannel struct {
-	ID        uint      `json:"id" gorm:"primarykey"`
-	Name      string    `json:"name" gorm:"size:64;not null"`
-	Type      string    `json:"type" gorm:"size:32;not null"`
-	Enabled   bool      `json:"enabled"`
-	Config    string    `json:"config" gorm:"type:text"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID      uint   `json:"id" gorm:"primarykey"`
+	Name    string `json:"name" gorm:"size:64;not null"`
+	Type    string `json:"type" gorm:"size:32;not null"`
+	Enabled bool   `json:"enabled"`
+	Config  string `json:"config" gorm:"type:text"`
+	// The outcome of the last manual test. Kept so the list can say whether a
+	// channel worked the last time someone asked, rather than only in the
+	// answer to the request that asked.
+	LastTestAt     *time.Time `json:"last_test_at"`
+	LastTestStatus string     `json:"last_test_status" gorm:"size:16"`
+	LastTestError  string     `json:"last_test_error" gorm:"size:255"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // TableName specifies the table name
@@ -165,15 +177,27 @@ func (NotifyChannel) TableName() string { return "notify_channels" }
 // JSON path; empty means the response body is the address itself. Only sources
 // with Status set are probed.
 type IPSource struct {
-	ID        uint      `json:"id" gorm:"primarykey"`
-	Name      string    `json:"name" gorm:"size:64;not null"`
-	URL       string    `json:"url" gorm:"size:512;not null"`
-	Family    string    `json:"family" gorm:"size:8;not null;index"`
-	Path      string    `json:"path" gorm:"size:255"`
-	Status    bool      `json:"status" gorm:"default:true"`
-	Comment   string    `json:"comment" gorm:"size:255"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID      uint   `json:"id" gorm:"primarykey"`
+	Name    string `json:"name" gorm:"size:64;not null"`
+	URL     string `json:"url" gorm:"size:512;not null"`
+	Family  string `json:"family" gorm:"size:8;not null;index"`
+	Path    string `json:"path" gorm:"size:255"`
+	Status  bool   `json:"status" gorm:"default:true"`
+	Comment string `json:"comment" gorm:"size:255"`
+	// Position is the walk order within a family; the row with the lowest
+	// value is asked first. It is explicit rather than the creation order so a
+	// source can be moved without being recreated.
+	Position int `json:"position" gorm:"default:0"`
+	// TimeoutSec bounds this source alone; 0 means the global ipdetect.timeout.
+	TimeoutSec int `json:"timeout_sec" gorm:"default:0"`
+	// LastSuccessAt, LastError and FailCount are what the detector recorded on
+	// its last real attempt: a source that has been broken for days is
+	// otherwise indistinguishable from one that is simply never reached.
+	LastSuccessAt *time.Time `json:"last_success_at"`
+	LastError     string     `json:"last_error" gorm:"size:255"`
+	FailCount     int        `json:"fail_count" gorm:"default:0"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 // TableName specifies the table name

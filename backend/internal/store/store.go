@@ -155,6 +155,7 @@ func New(cfg *config.Config) (*Store, error) {
 		&model.PublicIPHistory{},
 		&model.NotifyChannel{},
 		&model.NotifyTemplate{},
+		&model.NotificationLog{},
 		&model.IPSource{},
 		&model.APIKey{},
 		&model.Certificate{},
@@ -219,7 +220,9 @@ func (s *Store) keepHistory(retentionDays int) {
 //
 // The public IP timeline is pruned alongside the per-task history, except for
 // rows with no duration: those hold the address currently in use, however old
-// its first sighting is.
+// its first sighting is. The notification log is pruned on the same retention:
+// it is the answer to "did my phone ring", and that question is only ever
+// asked about recent runs.
 func (s *Store) DeleteHistoryBefore(cutoff time.Time) (int64, error) {
 	res := s.db.Where("created_at < ?", cutoff).Delete(&model.DDNSHistory{})
 	if res.Error != nil {
@@ -227,7 +230,42 @@ func (s *Store) DeleteHistoryBefore(cutoff time.Time) (int64, error) {
 	}
 	removed := res.RowsAffected
 	res = s.db.Where("created_at < ? AND duration_sec IS NOT NULL", cutoff).Delete(&model.PublicIPHistory{})
+	if res.Error != nil {
+		return removed + res.RowsAffected, res.Error
+	}
+	removed += res.RowsAffected
+	res = s.db.Where("created_at < ?", cutoff).Delete(&model.NotificationLog{})
 	return removed + res.RowsAffected, res.Error
+}
+
+// RecordIPSourceResult stores the outcome of one probe on the source row.
+//
+// A success clears the failure streak; a failure counts it and keeps the last
+// reason, so a source that has been broken for days is visible without
+// reading the log. The error text is truncated to the column size: the reason
+// names the endpoint, not the credential.
+//
+// UpdateColumns rather than Updates: a health tick must not move updated_at,
+// which is what tells a person when the source configuration last changed.
+func (s *Store) RecordIPSourceResult(id uint, probeErr error) error {
+	if id == 0 {
+		return nil
+	}
+	if probeErr == nil {
+		return s.db.Model(&model.IPSource{}).Where("id = ?", id).UpdateColumns(map[string]any{
+			"last_success_at": time.Now(),
+			"last_error":      "",
+			"fail_count":      0,
+		}).Error
+	}
+	reason := probeErr.Error()
+	if len(reason) > 255 {
+		reason = reason[:255]
+	}
+	return s.db.Model(&model.IPSource{}).Where("id = ?", id).UpdateColumns(map[string]any{
+		"last_error": reason,
+		"fail_count": gorm.Expr("fail_count + 1"),
+	}).Error
 }
 
 // loadOrCreateKey reads the encryption key: env var first, then the key file, else generate and persist one

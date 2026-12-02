@@ -110,6 +110,36 @@ func (n *NotificationList) Scan(value any) error {
 	return nil
 }
 
+// Delivery statuses of one notification send.
+const (
+	NotifyLogSent    = "SENT"
+	NotifyLogFailed  = "FAIL"
+	NotifyLogSkipped = "SKIPPED"
+)
+
+// NotificationLog is one attempt to deliver one message to one channel.
+//
+// It exists because a failed send used to be only a log line: "my phone did
+// not ring" is otherwise indistinguishable from "the address did not change".
+// ChannelName is a snapshot taken at send time, so a row stays readable after
+// the channel it names is deleted.
+type NotificationLog struct {
+	ID          uint      `json:"id" gorm:"primarykey"`
+	OwnerType   string    `json:"owner_type" gorm:"size:16;not null;index"`
+	OwnerID     *uint     `json:"owner_id" gorm:"index"`
+	Event       string    `json:"event" gorm:"size:32;not null"`
+	ChannelID   uint      `json:"channel_id" gorm:"index"`
+	ChannelName string    `json:"channel_name" gorm:"size:64"`
+	ChannelType string    `json:"channel_type" gorm:"size:32"`
+	TemplateID  uint      `json:"template_id"`
+	Status      string    `json:"status" gorm:"size:16;not null"`
+	Error       string    `json:"error" gorm:"size:512"`
+	CreatedAt   time.Time `json:"created_at" gorm:"index"`
+}
+
+// TableName specifies the table name
+func (NotificationLog) TableName() string { return "notification_log" }
+
 // NotifyTemplate is a message body for one event. The title, tags and headers
 // belong to the notification reference, not here: the same wording may be sent
 // with different subjects and to different channels.

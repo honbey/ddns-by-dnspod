@@ -48,9 +48,9 @@ export function LogPanel() {
       {query.isError ? (
         <ErrorState onRetry={() => void query.refetch()} />
       ) : (
-        <div className='overflow-hidden rounded-md border'>
-          <Table>
-            <TableHeader>
+        <div className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border'>
+          <Table containerClassName='min-h-0 flex-1'>
+            <TableHeader sticky>
               <TableRow>
                 <TableHead className='w-40'>{t('notifyLog.timeColumn')}</TableHead>
                 <TableHead>{t('notifyLog.ownerColumn')}</TableHead>

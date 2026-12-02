@@ -116,7 +116,7 @@ export function DefaultsPanel() {
       {failed ? (
         <ErrorState onRetry={retry} />
       ) : (
-        <div className='space-y-4'>
+        <div className='min-h-0 flex-1 space-y-4 overflow-y-auto'>
           {templates.length === 0 ? (
             <p className='text-sm text-muted-foreground'>
               {t('notifyDefaults.noTemplates')}{' '}

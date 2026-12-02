@@ -74,7 +74,7 @@ export function Domains() {
         <ProfileDropdown />
       </Header>
 
-      <Main className='flex flex-1 flex-col gap-4'>
+      <Main fixed className='flex min-h-0 flex-1 flex-col gap-4'>
         <PageHeading
           title={t('nav.domains')}
           subtitle={t('domains.subtitle')}

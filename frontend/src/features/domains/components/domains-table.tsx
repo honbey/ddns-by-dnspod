@@ -57,7 +57,7 @@ export function DomainsTable({ data, loading, actions, groups }: DomainsTablePro
   })
 
   return (
-    <div className='flex flex-1 flex-col gap-4'>
+    <div className='flex min-h-0 flex-1 flex-col gap-4'>
       <DataTableToolbar
         table={table}
         searchPlaceholder={t('table.filter')}

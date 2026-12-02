@@ -57,7 +57,7 @@ export function IPHistory() {
   const total = history.data?.total ?? 0
 
   return (
-    <div className='flex flex-1 flex-col gap-4'>
+    <div className='flex min-h-0 flex-1 flex-col gap-4'>
       <Card className='flex flex-col'>
         <CardHeader>
           <CardTitle>{t('dashboard.addressLifetime')}</CardTitle>

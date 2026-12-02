@@ -298,7 +298,7 @@ export function Notifications() {
         <ProfileDropdown />
       </Header>
 
-      <Main className='flex flex-1 flex-col gap-4'>
+      <Main fixed className='flex min-h-0 flex-1 flex-col gap-4'>
         <PageHeading
           title={t('nav.notifications')}
           subtitle={t(SUBTITLE_KEYS[tab])}
@@ -306,23 +306,27 @@ export function Notifications() {
         />
 
         <TabActionsProvider slot={actionsSlot}>
-          <Tabs value={tab} onValueChange={selectTab} className='flex flex-1 flex-col gap-4'>
+          <Tabs
+            value={tab}
+            onValueChange={selectTab}
+            className='flex min-h-0 flex-1 flex-col gap-4'
+          >
             <TabsList aria-label={t('notifications.tabsAria')}>
               <TabsTrigger value={TAB_CHANNELS}>{t('notifications.tabChannels')}</TabsTrigger>
               <TabsTrigger value={TAB_TEMPLATES}>{t('notifications.tabTemplates')}</TabsTrigger>
               <TabsTrigger value={TAB_DEFAULTS}>{t('notifications.tabDefaults')}</TabsTrigger>
               <TabsTrigger value={TAB_LOG}>{t('notifications.tabLog')}</TabsTrigger>
             </TabsList>
-            <TabsContent value={TAB_CHANNELS} className='flex flex-1 flex-col'>
+            <TabsContent value={TAB_CHANNELS} className='flex min-h-0 flex-1 flex-col'>
               <ChannelsPanel />
             </TabsContent>
-            <TabsContent value={TAB_TEMPLATES} className='flex flex-1 flex-col'>
+            <TabsContent value={TAB_TEMPLATES} className='flex min-h-0 flex-1 flex-col'>
               <TemplatesPanel />
             </TabsContent>
-            <TabsContent value={TAB_DEFAULTS} className='flex flex-1 flex-col'>
+            <TabsContent value={TAB_DEFAULTS} className='flex min-h-0 flex-1 flex-col'>
               <DefaultsPanel />
             </TabsContent>
-            <TabsContent value={TAB_LOG} className='flex flex-1 flex-col'>
+            <TabsContent value={TAB_LOG} className='flex min-h-0 flex-1 flex-col'>
               <LogPanel />
             </TabsContent>
           </Tabs>

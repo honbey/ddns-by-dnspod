@@ -71,7 +71,9 @@ export function AccountsTable({
   const selectedRows = table.getFilteredSelectedRowModel().rows
 
   return (
-    <div className={cn('max-sm:has-[div[role="toolbar"]]:mb-16', 'flex flex-1 flex-col gap-4')}>
+    <div
+      className={cn('max-sm:has-[div[role="toolbar"]]:mb-16', 'flex min-h-0 flex-1 flex-col gap-4')}
+    >
       <DataTableToolbar table={table} searchPlaceholder={t('table.filter')} filters={[]} />
       <DataTableShell
         table={table}

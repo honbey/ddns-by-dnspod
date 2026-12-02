@@ -46,7 +46,7 @@ export function TaskHistory() {
   )
 
   return (
-    <div className='flex flex-1 flex-col gap-4'>
+    <div className='flex min-h-0 flex-1 flex-col gap-4'>
       {history.isError ? (
         <ErrorState onRetry={() => void history.refetch()} />
       ) : (

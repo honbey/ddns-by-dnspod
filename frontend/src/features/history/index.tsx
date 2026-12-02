@@ -32,7 +32,7 @@ export function History() {
         <ProfileDropdown />
       </Header>
 
-      <Main className='flex flex-1 flex-col gap-4'>
+      <Main fixed className='flex min-h-0 flex-1 flex-col gap-4'>
         <PageHeading
           title={t('nav.history')}
           subtitle={t('history.pageSubtitle')}
@@ -40,16 +40,16 @@ export function History() {
         />
 
         <TabActionsProvider slot={actionsSlot}>
-          <Tabs defaultValue='tasks' className='flex flex-1 flex-col gap-4'>
+          <Tabs defaultValue='tasks' className='flex min-h-0 flex-1 flex-col gap-4'>
             <TabsList aria-label={t('history.tabsAria')}>
               <TabsTrigger value='tasks'>{t('history.tabTasks')}</TabsTrigger>
               <TabsTrigger value='ip'>{t('history.tabIP')}</TabsTrigger>
             </TabsList>
 
-            <TabsContent value='tasks' className='flex flex-1 flex-col'>
+            <TabsContent value='tasks' className='flex min-h-0 flex-1 flex-col'>
               <TaskHistory />
             </TabsContent>
-            <TabsContent value='ip' className='flex flex-1 flex-col'>
+            <TabsContent value='ip' className='flex min-h-0 flex-1 flex-col'>
               <IPHistory />
             </TabsContent>
           </Tabs>

@@ -99,7 +99,9 @@ export function CertificatesTable({
   const issuableSelected = selectedRows.filter((row) => row.original.last_status !== 'RUNNING')
 
   return (
-    <div className={cn('max-sm:has-[div[role="toolbar"]]:mb-16', 'flex flex-1 flex-col gap-4')}>
+    <div
+      className={cn('max-sm:has-[div[role="toolbar"]]:mb-16', 'flex min-h-0 flex-1 flex-col gap-4')}
+    >
       <DataTableToolbar
         table={table}
         searchPlaceholder={t('table.filter')}

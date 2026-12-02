@@ -114,7 +114,7 @@ export function Accounts() {
         <ProfileDropdown />
       </Header>
 
-      <Main className='flex flex-1 flex-col gap-4'>
+      <Main fixed className='flex min-h-0 flex-1 flex-col gap-4'>
         <PageHeading
           title={t('nav.accounts')}
           subtitle={t('accounts.subtitle')}

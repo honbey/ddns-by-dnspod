@@ -40,6 +40,7 @@ export function DataTableShell<TData>({
   // not the columns that happen to be hidden by the view options.
   const columns = table.getVisibleLeafColumns()
   const rows = table.getRowModel().rows
+  const showEmptyState = !loading && rows.length === 0
   // Only the first batch of real rows enters once. The skeleton owns the body
   // while loading, so there is nothing to snapshot until it leaves; a render
   // that gets discarded under concurrent mode can only change which ids enter.
@@ -48,85 +49,86 @@ export function DataTableShell<TData>({
     initialRows.current = new Set(rows.map((row) => row.id))
   }
   return (
-    <>
-      <div className='overflow-hidden rounded-md border'>
-        <TableComponent>
-          <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead
-                    key={header.id}
-                    colSpan={header.colSpan}
-                    // The sort is drawn as an arrow by the header button, which
-                    // a screen reader never sees.
-                    aria-sort={
-                      header.column.getIsSorted() === 'asc'
-                        ? 'ascending'
-                        : header.column.getIsSorted() === 'desc'
-                          ? 'descending'
-                          : undefined
-                    }
-                    className={cn(
-                      header.column.columnDef.meta?.className,
-                      header.column.columnDef.meta?.thClassName
-                    )}
-                  >
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(header.column.columnDef.header, header.getContext())}
-                  </TableHead>
+    <div className='flex min-h-0 flex-1 flex-col'>
+      <TableComponent
+        containerClassName='min-h-0 flex-1 rounded-md border'
+        className={showEmptyState ? 'h-full' : undefined}
+      >
+        <TableHeader sticky>
+          {table.getHeaderGroups().map((headerGroup) => (
+            <TableRow key={headerGroup.id}>
+              {headerGroup.headers.map((header) => (
+                <TableHead
+                  key={header.id}
+                  colSpan={header.colSpan}
+                  // The sort is drawn as an arrow by the header button, which
+                  // a screen reader never sees.
+                  aria-sort={
+                    header.column.getIsSorted() === 'asc'
+                      ? 'ascending'
+                      : header.column.getIsSorted() === 'desc'
+                        ? 'descending'
+                        : undefined
+                  }
+                  className={cn(
+                    header.column.columnDef.meta?.className,
+                    header.column.columnDef.meta?.thClassName
+                  )}
+                >
+                  {header.isPlaceholder
+                    ? null
+                    : flexRender(header.column.columnDef.header, header.getContext())}
+                </TableHead>
+              ))}
+            </TableRow>
+          ))}
+        </TableHeader>
+        <TableBody className={showEmptyState ? 'h-full' : undefined}>
+          {loading ? (
+            Array.from({ length: SKELETON_ROWS }).map((_, rowIndex) => (
+              <TableRow key={`skeleton-${rowIndex}`}>
+                {columns.map((column) => (
+                  <TableCell key={column.id}>
+                    <Skeleton className='h-5 w-full' />
+                  </TableCell>
                 ))}
               </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              Array.from({ length: SKELETON_ROWS }).map((_, rowIndex) => (
-                <TableRow key={`skeleton-${rowIndex}`}>
-                  {columns.map((column) => (
-                    <TableCell key={column.id}>
-                      <Skeleton className='h-5 w-full' />
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : rows.length ? (
-              rows.map((row, index) => (
-                <TableRow
-                  key={row.id}
-                  data-state={row.getIsSelected() ? 'selected' : undefined}
-                  className={initialRows.current?.has(row.id) ? 'reveal' : undefined}
-                  style={
-                    initialRows.current?.has(row.id)
-                      ? ({ '--reveal-delay': `${Math.min(index, 6) * 25}ms` } as CSSProperties)
-                      : undefined
-                  }
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell
-                      key={cell.id}
-                      className={cn(
-                        cell.column.columnDef.meta?.className,
-                        cell.column.columnDef.meta?.tdClassName
-                      )}
-                    >
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell colSpan={columns.length} className='h-24 text-center'>
-                  <EmptyState inline message={empty} />
-                </TableCell>
+            ))
+          ) : rows.length ? (
+            rows.map((row, index) => (
+              <TableRow
+                key={row.id}
+                data-state={row.getIsSelected() ? 'selected' : undefined}
+                className={initialRows.current?.has(row.id) ? 'reveal' : undefined}
+                style={
+                  initialRows.current?.has(row.id)
+                    ? ({ '--reveal-delay': `${Math.min(index, 6) * 25}ms` } as CSSProperties)
+                    : undefined
+                }
+              >
+                {row.getVisibleCells().map((cell) => (
+                  <TableCell
+                    key={cell.id}
+                    className={cn(
+                      cell.column.columnDef.meta?.className,
+                      cell.column.columnDef.meta?.tdClassName
+                    )}
+                  >
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </TableCell>
+                ))}
               </TableRow>
-            )}
-          </TableBody>
-        </TableComponent>
-      </div>
+            ))
+          ) : (
+            <TableRow className='h-full'>
+              <TableCell colSpan={columns.length} className='h-full text-center align-middle'>
+                <EmptyState inline message={empty} />
+              </TableCell>
+            </TableRow>
+          )}
+        </TableBody>
+      </TableComponent>
       {footer}
-    </>
+    </div>
   )
 }

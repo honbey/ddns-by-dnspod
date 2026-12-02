@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type CSSProperties, type ReactNode, useRef } from 'react'
 import { type Table, flexRender } from '@tanstack/react-table'
 import {
   Table as TableComponent,
@@ -9,6 +9,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Skeleton } from '@/components/ui/skeleton'
+import { EmptyState } from '@/components/ui/empty-state'
 import { cn } from '@/lib/utils'
 
 type DataTableShellProps<TData> = {
@@ -38,6 +39,14 @@ export function DataTableShell<TData>({
   // The skeleton and the empty row must span what the body actually renders,
   // not the columns that happen to be hidden by the view options.
   const columns = table.getVisibleLeafColumns()
+  const rows = table.getRowModel().rows
+  // Only the first batch of real rows enters once. The skeleton owns the body
+  // while loading, so there is nothing to snapshot until it leaves; a render
+  // that gets discarded under concurrent mode can only change which ids enter.
+  const initialRows = useRef<Set<string> | null>(null)
+  if (!loading && rows.length > 0 && initialRows.current === null) {
+    initialRows.current = new Set(rows.map((row) => row.id))
+  }
   return (
     <>
       <div className='overflow-hidden rounded-md border'>
@@ -82,9 +91,18 @@ export function DataTableShell<TData>({
                   ))}
                 </TableRow>
               ))
-            ) : table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id} data-state={row.getIsSelected() ? 'selected' : undefined}>
+            ) : rows.length ? (
+              rows.map((row, index) => (
+                <TableRow
+                  key={row.id}
+                  data-state={row.getIsSelected() ? 'selected' : undefined}
+                  className={initialRows.current?.has(row.id) ? 'reveal' : undefined}
+                  style={
+                    initialRows.current?.has(row.id)
+                      ? ({ '--reveal-delay': `${Math.min(index, 6) * 25}ms` } as CSSProperties)
+                      : undefined
+                  }
+                >
                   {row.getVisibleCells().map((cell) => (
                     <TableCell
                       key={cell.id}
@@ -100,11 +118,8 @@ export function DataTableShell<TData>({
               ))
             ) : (
               <TableRow>
-                <TableCell
-                  colSpan={columns.length}
-                  className='text-muted-foreground h-24 text-center'
-                >
-                  {empty}
+                <TableCell colSpan={columns.length} className='h-24 text-center'>
+                  <EmptyState inline message={empty} />
                 </TableCell>
               </TableRow>
             )}

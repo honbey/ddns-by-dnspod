@@ -30,12 +30,16 @@ import {
   type NavGroup as NavGroupProps,
 } from './types'
 
+const NAV_ITEM =
+  "relative transition-colors duration-200 before:content-[''] before:bg-sidebar-primary before:absolute before:start-0 before:top-1/2 before:h-4 before:w-0.5 before:-translate-y-1/2 before:rounded-full before:opacity-0 before:transition-opacity data-[active=true]:before:opacity-100"
+const NAV_SUB_ITEM = 'transition-colors duration-200'
+
 export function NavGroup({ titleKey, items }: NavGroupProps) {
   const { state, isMobile } = useSidebar()
   const { t } = useTranslation()
   const href = useLocation({ select: (location) => location.href })
   return (
-    <SidebarGroup>
+    <SidebarGroup className='gap-0.5'>
       {titleKey ? <SidebarGroupLabel>{t(titleKey)}</SidebarGroupLabel> : null}
       <SidebarMenu>
         {items.map((item) => {
@@ -63,7 +67,12 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
   const title = t(item.titleKey)
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton asChild isActive={checkIsActive(href, item)} tooltip={title}>
+      <SidebarMenuButton
+        asChild
+        isActive={checkIsActive(href, item)}
+        tooltip={title}
+        className={NAV_ITEM}
+      >
         <Link to={item.url} onClick={() => setOpenMobile(false)}>
           {item.icon && <item.icon />}
           <span>{title}</span>
@@ -86,7 +95,11 @@ function SidebarMenuCollapsible({ item, href }: { item: NavCollapsible; href: st
     >
       <SidebarMenuItem>
         <CollapsibleTrigger asChild>
-          <SidebarMenuButton tooltip={title}>
+          <SidebarMenuButton
+            isActive={checkIsActive(href, item, true)}
+            tooltip={title}
+            className={NAV_ITEM}
+          >
             {item.icon && <item.icon />}
             <span>{title}</span>
             {item.badge && <NavBadge>{item.badge}</NavBadge>}
@@ -97,7 +110,11 @@ function SidebarMenuCollapsible({ item, href }: { item: NavCollapsible; href: st
           <SidebarMenuSub>
             {item.items.map((subItem) => (
               <SidebarMenuSubItem key={subItem.titleKey}>
-                <SidebarMenuSubButton asChild isActive={checkIsActive(href, subItem)}>
+                <SidebarMenuSubButton
+                  asChild
+                  isActive={checkIsActive(href, subItem)}
+                  className={NAV_SUB_ITEM}
+                >
                   <Link to={subItem.url} onClick={() => setOpenMobile(false)}>
                     {subItem.icon && <subItem.icon />}
                     <span>{t(subItem.titleKey)}</span>
@@ -120,7 +137,11 @@ function SidebarMenuCollapsedDropdown({ item, href }: { item: NavCollapsible; hr
     <SidebarMenuItem>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <SidebarMenuButton tooltip={title} isActive={checkIsActive(href, item)}>
+          <SidebarMenuButton
+            tooltip={title}
+            isActive={checkIsActive(href, item)}
+            className={NAV_ITEM}
+          >
             {item.icon && <item.icon />}
             <span>{title}</span>
             {item.badge && <NavBadge>{item.badge}</NavBadge>}

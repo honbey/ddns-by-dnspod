@@ -17,6 +17,7 @@ import { type IPHistoryPoint } from '@/lib/types'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Reveal } from '@/components/motion/reveal'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { PageHeading } from '@/components/layout/page-heading'
@@ -142,21 +143,23 @@ export function Dashboard() {
       </Header>
 
       <Main className='flex flex-1 flex-col gap-4'>
-        <PageHeading
-          title={t('nav.dashboard')}
-          subtitle={t(greetingKey(hour), { name: displayName(user) })}
-          actions={
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={reload.isPending}
-              onClick={() => reload.mutate()}
-            >
-              <RefreshCw className={reload.isPending ? 'animate-spin' : undefined} />
-              {t('dashboard.reloadSchedule')}
-            </Button>
-          }
-        />
+        <Reveal>
+          <PageHeading
+            title={t('nav.dashboard')}
+            subtitle={t(greetingKey(hour), { name: displayName(user) })}
+            actions={
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={reload.isPending}
+                onClick={() => reload.mutate()}
+              >
+                <RefreshCw className={reload.isPending ? 'animate-spin' : undefined} />
+                {t('dashboard.reloadSchedule')}
+              </Button>
+            }
+          />
+        </Reveal>
 
         {unreachable ? (
           <Alert variant='destructive'>
@@ -169,64 +172,79 @@ export function Dashboard() {
         ) : null}
 
         <div className='grid gap-4 lg:grid-cols-2'>
-          <AddressCard
-            family='v4'
-            icon={IpV4Icon}
-            ip={ipv4.data?.ip}
-            available={ipv4.data?.available}
-            sinceSec={sinceFor('v4')}
-            loading={ipv4.isPending}
-          />
-          <AddressCard
-            family='v6'
-            icon={IpV6Icon}
-            ip={ipv6.data?.ip}
-            available={ipv6.data?.available}
-            sinceSec={sinceFor('v6')}
-            loading={ipv6.isPending}
-          />
+          <Reveal delay={60} className='flex w-full'>
+            <AddressCard
+              family='v4'
+              icon={IpV4Icon}
+              ip={ipv4.data?.ip}
+              available={ipv4.data?.available}
+              sinceSec={sinceFor('v4')}
+              loading={ipv4.isPending}
+            />
+          </Reveal>
+          <Reveal delay={100} className='flex w-full'>
+            <AddressCard
+              family='v6'
+              icon={IpV6Icon}
+              ip={ipv6.data?.ip}
+              available={ipv6.data?.available}
+              sinceSec={sinceFor('v6')}
+              loading={ipv6.isPending}
+            />
+          </Reveal>
         </div>
 
         <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-          <StatCard
-            title={t('dashboard.statTasks')}
-            value={tasks.isPending ? '-' : (tasks.data?.total ?? 0)}
-            icon={ListChecks}
-            loading={tasks.isPending}
-          />
-          <StatCard
-            title={t('dashboard.statFailing')}
-            value={failingCount.isPending ? '-' : (failingCount.data?.total ?? 0)}
-            icon={TriangleAlert}
-            loading={failingCount.isPending}
-          />
-          <StatCard
-            title={t('dashboard.statDomains')}
-            value={domains.isPending ? '-' : (domains.data?.length ?? 0)}
-            icon={DomainIcon}
-            loading={domains.isPending}
-          />
-          <StatCard
-            title={t('dashboard.statAccounts')}
-            value={accounts.isPending ? '-' : (accounts.data?.length ?? 0)}
-            icon={AccountIcon}
-            loading={accounts.isPending}
-          />
+          <Reveal delay={140} className='flex w-full'>
+            <StatCard
+              title={t('dashboard.statTasks')}
+              value={tasks.isPending ? '-' : (tasks.data?.total ?? 0)}
+              icon={ListChecks}
+              loading={tasks.isPending}
+            />
+          </Reveal>
+          <Reveal delay={170} className='flex w-full'>
+            <StatCard
+              title={t('dashboard.statFailing')}
+              value={failingCount.isPending ? '-' : (failingCount.data?.total ?? 0)}
+              icon={TriangleAlert}
+              tone={failingCount.data?.total ? 'warning' : 'default'}
+              loading={failingCount.isPending}
+            />
+          </Reveal>
+          <Reveal delay={200} className='flex w-full'>
+            <StatCard
+              title={t('dashboard.statDomains')}
+              value={domains.isPending ? '-' : (domains.data?.length ?? 0)}
+              icon={DomainIcon}
+              loading={domains.isPending}
+            />
+          </Reveal>
+          <Reveal delay={230} className='flex w-full'>
+            <StatCard
+              title={t('dashboard.statAccounts')}
+              value={accounts.isPending ? '-' : (accounts.data?.length ?? 0)}
+              icon={AccountIcon}
+              loading={accounts.isPending}
+            />
+          </Reveal>
         </div>
 
         <div className='grid gap-4 lg:grid-cols-7'>
-          <Card className='flex h-full flex-col lg:col-span-4'>
-            <CardHeader>
-              <CardTitle>{t('dashboard.addressLifetime')}</CardTitle>
-            </CardHeader>
-            <CardContent className='min-h-0 flex-1'>
-              <IPChangeChart points={changes.data ?? []} max={CHART_BARS} />
-            </CardContent>
-          </Card>
+          <Reveal delay={260} className='flex w-full lg:col-span-4'>
+            <Card className='flex h-full w-full flex-col'>
+              <CardHeader>
+                <CardTitle>{t('dashboard.addressLifetime')}</CardTitle>
+              </CardHeader>
+              <CardContent className='min-h-0 flex-1'>
+                <IPChangeChart points={changes.data ?? []} max={CHART_BARS} />
+              </CardContent>
+            </Card>
+          </Reveal>
 
-          <div className='lg:col-span-3'>
+          <Reveal delay={300} className='flex w-full lg:col-span-3'>
             <RecentChanges entries={entries.slice(0, RECENT)} loading={history.isPending} />
-          </div>
+          </Reveal>
         </div>
       </Main>
     </>

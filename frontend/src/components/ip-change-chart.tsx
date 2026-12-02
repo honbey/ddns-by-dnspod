@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart'
 import { formatDuration, formatTime } from '@/lib/format'
+import { useReducedMotion } from '@/lib/use-reduced-motion'
 import { type IPHistoryPoint } from '@/lib/types'
 
 // One colour, taken from the theme: the chart has nothing to encode beyond the
@@ -70,6 +71,7 @@ type IPChangeChartProps = {
  */
 export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
   const { t } = useTranslation()
+  const reduced = useReducedMotion()
   const chartConfig = {
     lifetime: { label: t('ui.lifetime'), color: chartColor },
   } satisfies ChartConfig
@@ -162,7 +164,14 @@ export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
             )
           }}
         />
-        <Bar dataKey='lifetime' fill='var(--color-lifetime)' radius={4} maxBarSize={40} />
+        <Bar
+          dataKey='lifetime'
+          fill='var(--color-lifetime)'
+          radius={4}
+          maxBarSize={40}
+          isAnimationActive={!reduced}
+          animationDuration={280}
+        />
       </BarChart>
     </ChartContainer>
   )

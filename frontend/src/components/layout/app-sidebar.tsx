@@ -24,7 +24,7 @@ export function AppSidebar() {
       <SidebarHeader>
         <AppBrand />
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className='gap-1'>
         {sidebarData.navGroups.map((group, index) => (
           <Fragment key={group.titleKey ?? group.items[0]?.titleKey ?? 'group'}>
             {index > 0 ? (

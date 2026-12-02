@@ -1,4 +1,5 @@
 /** Formatting shared by the pages and the tables. */
+import type { TFunction } from 'i18next'
 
 /**
  * A duration in seconds, in the units a person would say it in.
@@ -36,17 +37,58 @@ export function formatTime(value?: string | null): string {
   }).format(date)
 }
 
-/** Maps a run status onto a badge variant. */
+/**
+ * The label for every status the app stores, from one place.
+ *
+ * The same success is spelled OK for a run and SENT for a delivery, the same
+ * skip SKIP or SKIPPED, and the provider answers ENABLE for records but enable
+ * for domains. Callers should not have to know that: this is the one mapping.
+ */
+export function statusLabel(t: TFunction, status: string): string {
+  switch (status) {
+    case 'OK':
+    case 'SENT':
+      return t('common.resultOk')
+    case 'FAIL':
+      return t('common.resultFail')
+    case 'SKIP':
+    case 'SKIPPED':
+      return t('common.statusSkipped')
+    case 'RUNNING':
+      return t('common.statusRunning')
+    case 'ENABLE':
+    case 'enable':
+      return t('status.enabled')
+    case 'DISABLE':
+    case 'disable':
+      return t('status.disabled')
+    default:
+      return status
+  }
+}
+
+/**
+ * Maps a status onto a badge variant.
+ *
+ * Covers runs (OK/FAIL/SKIP/RUNNING), deliveries (SENT/FAIL/SKIPPED) and the
+ * provider's enabled flag, which answers ENABLE for records but enable for
+ * domains. One map, so the same state cannot be green on one page and grey on
+ * the next.
+ */
 export function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
   switch (status) {
     case 'OK':
     case 'SENT':
+    case 'ENABLE':
+    case 'enable':
       return 'default'
     case 'FAIL':
       return 'destructive'
     case 'SKIP':
     case 'SKIPPED':
     case 'RUNNING':
+    case 'DISABLE':
+    case 'disable':
       return 'secondary'
     default:
       return 'outline'

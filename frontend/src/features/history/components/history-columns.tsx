@@ -2,9 +2,11 @@ import { type ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import { ArrowRight, TriangleAlert } from 'lucide-react'
 import { type HistoryEntry } from '@/lib/types'
-import { formatDuration, formatTime, statusVariant } from '@/lib/format'
+import { formatDuration, formatTime } from '@/lib/format'
+import { describeRunMessage } from '@/lib/describe-run-message'
 import { Badge } from '@/components/ui/badge'
 import { DataTableColumnHeader } from '@/components/data-table'
+import { StatusBadge } from '@/components/data-table/status-badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 /** The host a change belongs to; an apex has no subdomain to show. */
@@ -54,7 +56,9 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
         // nothing to say, and an empty column is all padding.
         const message = entry.message?.trim()
         const detail =
-          !message || message === changeOf(entry) || entry.result === 'OK' ? null : message
+          !message || message === changeOf(entry) || entry.result === 'OK'
+            ? null
+            : describeRunMessage(t, message)
         return (
           <div className='min-w-0'>
             <div className='flex items-center gap-1.5'>
@@ -137,16 +141,7 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('history.resultColumn')} />
       ),
-      cell: ({ row }) => {
-        const result = row.original.result
-        const label =
-          result === 'OK'
-            ? t('common.resultOk')
-            : result === 'FAIL'
-              ? t('common.resultFail')
-              : result
-        return <Badge variant={statusVariant(result)}>{label}</Badge>
-      },
+      cell: ({ row }) => <StatusBadge status={row.original.result} />,
       meta: { className: 'w-24' },
     },
   ]

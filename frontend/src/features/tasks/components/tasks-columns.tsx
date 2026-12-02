@@ -107,22 +107,30 @@ export function useTasksColumns(
       id: 'address',
       accessorFn: (task) => task.current_ip,
       header: () => <div className='text-sm font-medium'>{t('tasks.addressColumn')}</div>,
-      cell: ({ row }) => (
-        <div className='min-w-0'>
-          <div className='truncate font-mono text-xs' title={row.original.current_ip || undefined}>
-            {row.original.current_ip || '-'}
-          </div>
-          {row.original.ip_since ? (
-            <div className='text-muted-foreground truncate text-xs'>
-              {t('ui.duration', {
-                duration: formatDuration(
-                  Math.floor((Date.now() - new Date(row.original.ip_since).getTime()) / 1000)
-                ),
-              })}
+      cell: ({ row }) => {
+        const duration = row.original.ip_since
+          ? t('ui.duration', {
+              duration: formatDuration(
+                Math.floor((Date.now() - new Date(row.original.ip_since).getTime()) / 1000)
+              ),
+            })
+          : null
+        return (
+          <div className='min-w-0'>
+            <div
+              className='truncate font-mono text-xs'
+              title={row.original.current_ip || undefined}
+            >
+              {row.original.current_ip || '-'}
             </div>
-          ) : null}
-        </div>
-      ),
+            {duration ? (
+              <div className='text-muted-foreground truncate text-xs' title={duration}>
+                {duration}
+              </div>
+            ) : null}
+          </div>
+        )
+      },
       enableSorting: false,
     },
     {
@@ -165,7 +173,7 @@ export function useTasksColumns(
       id: 'enabled',
       accessorFn: (task) => (task.enabled ? 'enabled' : 'paused'),
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      header: () => <div className='text-sm font-medium'>{t('status.enabled')}</div>,
+      header: () => <div className='text-sm font-medium'>{t('ui.status')}</div>,
       cell: ({ row }) => (
         <RowSwitch
           checked={row.original.enabled}

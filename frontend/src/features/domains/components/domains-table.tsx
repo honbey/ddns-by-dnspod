@@ -47,8 +47,8 @@ export function DomainsTable({ data, loading, actions, groups }: DomainsTablePro
   )
   const columns = useDomainsColumns(actions, groupNames)
   const statusOptions = [
-    { label: t('status.enabled'), value: 'enable' },
-    { label: t('status.disabled'), value: 'disable' },
+    { label: t('status.enabled'), value: 'on' },
+    { label: t('status.disabled'), value: 'off' },
   ]
 
   const table = useReactTable({

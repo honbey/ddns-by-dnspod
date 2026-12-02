@@ -59,7 +59,7 @@ import {
 function taskSchema(t: TFunction) {
   return z.object({
     account_id: z.number().int().positive(t('common.selectAccount')),
-    domain: z.string().trim().min(1, t('tasks.domainRequired')),
+    domain: z.string().trim().min(1, t('common.domainRequired')),
     // One task owns every host typed here; the server enforces the same cap.
     hosts: z
       .string()

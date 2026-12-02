@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
-import { formatTime, statusVariant } from '@/lib/format'
+import { formatTime, statusLabel, statusVariant } from '@/lib/format'
+import { describeRunMessage } from '@/lib/describe-run-message'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
@@ -30,24 +31,22 @@ type LastRunCellProps = {
  */
 export function LastRunCell({ at, status, message, failCount = 0 }: LastRunCellProps) {
   const { t } = useTranslation()
-  const label =
-    status === 'OK'
-      ? t('common.resultOk')
-      : status === 'FAIL'
-        ? t('common.resultFail')
-        : status === 'RUNNING'
-          ? t('common.statusRunning')
-          : status === 'SKIP'
-            ? t('common.statusSkipped')
-            : status
+  const label = statusLabel(t, status)
+  const detail = describeRunMessage(t, message)
+  const badge = (
+    <Badge variant={statusVariant(status)}>
+      {status === 'RUNNING' ? <Loader2 aria-hidden='true' className='size-3 animate-spin' /> : null}
+      {label}
+    </Badge>
+  )
   return (
     <div className='min-w-0 space-y-0.5'>
-      <div className='truncate text-sm'>
+      <div className='truncate text-sm' title={at ? formatTime(at) : undefined}>
         {at ? formatTime(at) : <span className='text-muted-foreground'>{t('ui.neverRun')}</span>}
       </div>
       {status ? (
         <div className='truncate text-xs'>
-          {message ? (
+          {detail ? (
             <Tooltip>
               <TooltipTrigger asChild>
                 {/* Focusable: a title attribute would keep the only account of
@@ -56,25 +55,15 @@ export function LastRunCell({ at, status, message, failCount = 0 }: LastRunCellP
                   tabIndex={0}
                   className='rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none'
                 >
-                  <Badge variant={statusVariant(status)}>
-                    {status === 'RUNNING' ? (
-                      <Loader2 aria-hidden='true' className='size-3 animate-spin' />
-                    ) : null}
-                    {label}
-                  </Badge>
+                  {badge}
                 </span>
               </TooltipTrigger>
               <TooltipContent className='max-w-xs' side='top'>
-                {message}
+                {detail}
               </TooltipContent>
             </Tooltip>
           ) : (
-            <Badge variant={statusVariant(status)}>
-              {status === 'RUNNING' ? (
-                <Loader2 aria-hidden='true' className='size-3 animate-spin' />
-              ) : null}
-              {label}
-            </Badge>
+            badge
           )}
           {failCount > 0 ? (
             <span className='text-muted-foreground ms-1'>

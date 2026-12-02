@@ -2,9 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ContentSection } from '@/features/settings/components/content-section'
-import { formatTime, statusVariant } from '@/lib/format'
-import { Badge } from '@/components/ui/badge'
+import { formatTime } from '@/lib/format'
+import { describeRunMessage } from '@/lib/describe-run-message'
 import { Button } from '@/components/ui/button'
+import { StatusBadge } from '@/components/data-table/status-badge'
+import { channelTypeLabel } from './channel-types'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -78,39 +80,42 @@ export function LogPanel() {
                   </TableCell>
                 </TableRow>
               ) : (
-                rows.map((entry) => (
-                  <TableRow key={entry.id}>
-                    <TableCell className='text-muted-foreground whitespace-nowrap text-sm'>
-                      {formatTime(entry.created_at)}
-                    </TableCell>
-                    <TableCell className='text-sm'>
-                      {entry.owner_type === 'backup'
-                        ? t('notifyLog.ownerBackup')
-                        : entry.owner_type === 'task'
-                          ? t('notifyLog.ownerTask', { id: entry.owner_id ?? '-' })
-                          : entry.owner_type === 'certificate'
-                            ? t('notifyLog.ownerCertificate', { id: entry.owner_id ?? '-' })
-                            : entry.owner_type}
-                    </TableCell>
-                    <TableCell>
-                      <span className='block truncate font-medium' title={entry.channel_name}>
-                        {entry.channel_name}
-                      </span>
-                      <span className='text-muted-foreground font-mono text-xs'>
-                        {entry.channel_type}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={statusVariant(entry.status)}>{entry.status}</Badge>
-                    </TableCell>
-                    <TableCell
-                      className='text-muted-foreground max-w-96 truncate text-xs'
-                      title={entry.error || undefined}
-                    >
-                      {entry.error || '-'}
-                    </TableCell>
-                  </TableRow>
-                ))
+                rows.map((entry) => {
+                  const detail = describeRunMessage(t, entry.error)
+                  return (
+                    <TableRow key={entry.id}>
+                      <TableCell className='text-muted-foreground whitespace-nowrap text-sm'>
+                        {formatTime(entry.created_at)}
+                      </TableCell>
+                      <TableCell className='text-sm'>
+                        {entry.owner_type === 'backup'
+                          ? t('notifyLog.ownerBackup')
+                          : entry.owner_type === 'task'
+                            ? t('notifyLog.ownerTask', { id: entry.owner_id ?? '-' })
+                            : entry.owner_type === 'certificate'
+                              ? t('notifyLog.ownerCertificate', { id: entry.owner_id ?? '-' })
+                              : entry.owner_type}
+                      </TableCell>
+                      <TableCell>
+                        <span className='block truncate font-medium' title={entry.channel_name}>
+                          {entry.channel_name}
+                        </span>
+                        <span className='text-muted-foreground font-mono text-xs'>
+                          {channelTypeLabel(entry.channel_type)}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge status={entry.status} />
+                      </TableCell>
+                      <TableCell
+                        className='text-muted-foreground max-w-96 truncate text-xs'
+                        title={detail || undefined}
+                      >
+                        {detail || '-'}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })
               )}
             </TableBody>
           </Table>

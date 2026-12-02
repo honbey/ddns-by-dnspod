@@ -20,8 +20,8 @@ export interface WebhookConfig {
 }
 
 export const CHANNEL_TYPES = [
-  { id: 'ntfy', label: 'ntfy', icon: NtfyIcon, hint: 'publishes to a topic' },
-  { id: 'webhook', label: 'Webhook', icon: Webhook, hint: 'posts JSON' },
+  { id: 'ntfy', label: 'ntfy', icon: NtfyIcon },
+  { id: 'webhook', label: 'Webhook', icon: Webhook },
 ] as const
 
 export type ChannelType = (typeof CHANNEL_TYPES)[number]['id']

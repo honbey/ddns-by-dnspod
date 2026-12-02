@@ -127,7 +127,7 @@ export function useApiKeysColumns(
       id: 'enabled',
       accessorFn: (key) => (key.enabled ? 'on' : 'off'),
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      header: () => <div className='text-sm font-medium'>{t('status.enabled')}</div>,
+      header: () => <div className='text-sm font-medium'>{t('ui.status')}</div>,
       cell: ({ row }) => (
         <RowSwitch
           checked={row.original.enabled}

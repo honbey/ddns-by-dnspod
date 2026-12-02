@@ -174,7 +174,6 @@ export function Dashboard() {
             icon={IpV4Icon}
             ip={ipv4.data?.ip}
             available={ipv4.data?.available}
-            message={ipv4.data?.message}
             sinceSec={sinceFor('v4')}
             loading={ipv4.isPending}
           />
@@ -183,7 +182,6 @@ export function Dashboard() {
             icon={IpV6Icon}
             ip={ipv6.data?.ip}
             available={ipv6.data?.available}
-            message={ipv6.data?.message}
             sinceSec={sinceFor('v6')}
             loading={ipv6.isPending}
           />

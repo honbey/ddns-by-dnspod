@@ -59,7 +59,7 @@ function certificateSchema(t: TFunction) {
       .string()
       .trim()
       .min(1, t('common.nameRequired'))
-      .regex(NAME_RE, t('certificates.nameRequired')),
+      .regex(NAME_RE, t('certificates.nameInvalid')),
     account_id: z.number().int().positive(t('common.selectAccount')),
     domains: z.string().trim().min(1, t('certificates.domainsRequired')),
     key_type: z.string().trim().min(1, t('certificates.keyTypeRequired')),

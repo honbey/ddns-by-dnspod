@@ -12,7 +12,6 @@ type AddressCardProps = {
   icon: React.ElementType
   ip?: string
   available?: boolean
-  message?: string
   /**
    * Seconds since this family last changed, from the change log rather than
    * from a clock started at page load. Null when nothing has been recorded yet.
@@ -34,7 +33,6 @@ export function AddressCard({
   icon: Icon,
   ip,
   available,
-  message,
   sinceSec,
   loading,
 }: AddressCardProps) {
@@ -71,10 +69,7 @@ export function AddressCard({
             </p>
           </>
         ) : (
-          <div
-            className='text-muted-foreground flex items-center gap-2 text-sm'
-            title={message || undefined}
-          >
+          <div className='text-muted-foreground flex items-center gap-2 text-sm'>
             <StateIcon aria-hidden='true' className='size-4 shrink-0' />
             <span>
               {noEgress

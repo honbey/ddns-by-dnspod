@@ -5,6 +5,7 @@ import { type DnsRecord } from '@/lib/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { StatusBadge } from '@/components/data-table/status-badge'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -113,14 +114,12 @@ export function useRecordsColumns(actions: RecordRowActions): ColumnDef<DnsRecor
     },
     {
       id: 'status',
-      accessorFn: (record) => record.status,
+      // The provider spells this ENABLE/DISABLE; the filter speaks on/off like
+      // every other table, and the badge translates the raw value.
+      accessorFn: (record) => (record.status === 'ENABLE' ? 'on' : 'off'),
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.status')} />,
-      cell: ({ row }) => (
-        <Badge variant={row.original.status === 'ENABLE' ? 'default' : 'secondary'}>
-          {row.original.status}
-        </Badge>
-      ),
+      cell: ({ row }) => <StatusBadge status={row.original.status} />,
       meta: { className: 'w-24' },
     },
     {

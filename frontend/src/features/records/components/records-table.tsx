@@ -128,8 +128,8 @@ export function RecordsTable({
   const { t } = useTranslation()
   const columns = useRecordsColumns(actions)
   const statusOptions = [
-    { label: t('status.enabled'), value: 'ENABLE' },
-    { label: t('status.disabled'), value: 'DISABLE' },
+    { label: t('status.enabled'), value: 'on' },
+    { label: t('status.disabled'), value: 'off' },
   ]
 
   const table = useReactTable({

@@ -13,6 +13,7 @@ import {
   updateTask,
 } from '@/features/tasks/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { describeRunMessage } from '@/lib/describe-run-message'
 import { mapBounded } from '@/lib/lists'
 import { type DDNSTask } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -116,10 +117,13 @@ export function Tasks() {
       const task = tasks.find((item) => item.id === result.task_id)
       const host = task ? hostLabel(task) : `#${result.task_id}`
       if (result.status === 'FAIL') {
+        // One failing host is what the toast is about; the count message the
+        // server wraps around it would read as a second sentence.
+        const failed = (result.records ?? []).find((row) => row.status === 'FAIL')
         toast.error(
           t('tasks.runFailedResult', {
             host,
-            reason: result.message || t('tasks.runFailedReason'),
+            reason: describeRunMessage(t, failed?.message) || t('tasks.runFailedReason'),
           })
         )
         return

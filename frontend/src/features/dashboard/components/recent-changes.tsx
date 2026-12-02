@@ -1,9 +1,9 @@
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import { type HistoryEntry } from '@/lib/types'
-import { formatTime, statusVariant } from '@/lib/format'
+import { formatTime } from '@/lib/format'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
+import { StatusBadge } from '@/components/data-table/status-badge'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
@@ -67,15 +67,18 @@ export function RecentChanges({ entries, loading }: RecentChangesProps) {
                     <p className='truncate text-sm font-medium' title={host}>
                       {host}
                     </p>
-                    <p className='text-muted-foreground truncate text-xs'>
-                      {entry.record_type} - {formatTime(entry.created_at)}
+                    <p
+                      className='text-muted-foreground truncate text-xs'
+                      title={`${entry.record_type} · ${formatTime(entry.created_at)}`}
+                    >
+                      {entry.record_type} · {formatTime(entry.created_at)}
                     </p>
                   </div>
                   <div className='shrink-0 space-y-0.5 text-end'>
                     <p className='truncate font-mono text-xs' title={entry.new_ip || undefined}>
                       {entry.new_ip || '-'}
                     </p>
-                    <Badge variant={statusVariant(entry.result)}>{entry.result}</Badge>
+                    <StatusBadge status={entry.result} />
                   </div>
                 </li>
               )

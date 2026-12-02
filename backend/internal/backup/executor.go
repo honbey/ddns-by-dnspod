@@ -155,12 +155,12 @@ func (s *Scheduler) notifyFailure(err error) {
 		builtins = append(builtins, binding)
 	}
 	now := time.Now()
-	notify.Deliver(s.st.DB(), s.sender, "backup", 0, builtins, notifier.Message{
+	notify.Deliver(s.st.DB(), s.sender, model.NotifyOwnerBackup, 0, builtins, notifier.Message{
 		Title:   "Backup failed",
 		Content: "The scheduled backup of the DDNS database failed; check the server log for details",
 		// The full error stays in the log above: an external channel should
 		// not receive host paths or database internals.
-		Event: "backup",
+		Event: model.NotifyEventBackup,
 		Time:  now.Format("2006-01-02 15:04:05"),
 	}, now.Add(sendDeadline))
 }

@@ -209,6 +209,9 @@ func TestFailureNotificationIgnoresTheTemplateEvent(t *testing.T) {
 	if len(rows) != 1 || rows[0].Status != model.NotifyLogSent {
 		t.Fatalf("the delivery log = %+v, want one SENT row", rows)
 	}
+	if rows[0].OwnerType != model.NotifyOwnerBackup || rows[0].Event != model.NotifyEventBackup {
+		t.Fatalf("log owner/event = %q/%q, want the declared backup values", rows[0].OwnerType, rows[0].Event)
+	}
 }
 
 // TestRunStaysQuietWithoutDefaults is the other half: a deployment that bound

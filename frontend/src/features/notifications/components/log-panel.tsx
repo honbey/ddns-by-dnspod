@@ -80,9 +80,13 @@ export function LogPanel() {
                       {formatTime(entry.created_at)}
                     </TableCell>
                     <TableCell className='text-sm'>
-                      {entry.owner_type === 'task'
-                        ? t('notifyLog.ownerTask', { id: entry.owner_id ?? '-' })
-                        : t('notifyLog.ownerCertificate', { id: entry.owner_id ?? '-' })}
+                      {entry.owner_type === 'backup'
+                        ? t('notifyLog.ownerBackup')
+                        : entry.owner_type === 'task'
+                          ? t('notifyLog.ownerTask', { id: entry.owner_id ?? '-' })
+                          : entry.owner_type === 'certificate'
+                            ? t('notifyLog.ownerCertificate', { id: entry.owner_id ?? '-' })
+                            : entry.owner_type}
                     </TableCell>
                     <TableCell>
                       <span className='block truncate font-medium'>{entry.channel_name}</span>

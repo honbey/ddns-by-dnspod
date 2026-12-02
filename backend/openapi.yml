@@ -1648,9 +1648,9 @@ components:
       required: [id, owner_type, event, channel_id, channel_name, channel_type, template_id, status, error, created_at]
       properties:
         id: { type: integer }
-        owner_type: { type: string, enum: [task, certificate] }
+        owner_type: { type: string, enum: [task, certificate, backup] }
         owner_id: { type: integer, nullable: true }
-        event: { type: string, enum: [ddns, certificate] }
+        event: { type: string, enum: [ddns, certificate, backup] }
         channel_id: { type: integer }
         channel_name: { type: string, description: "Snapshot taken at send time, so the row stays readable after the channel is deleted." }
         channel_type: { type: string }

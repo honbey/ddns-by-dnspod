@@ -12,6 +12,7 @@ import (
 const (
 	NotifyOwnerTask        = "task"
 	NotifyOwnerCertificate = "certificate"
+	NotifyOwnerBackup      = "backup"
 )
 
 // HeaderMap is the extra headers one notification sends, stored as JSON text.
@@ -163,11 +164,13 @@ func NotifyEventForOwner(ownerType string) (string, bool) {
 	case NotifyOwnerCertificate:
 		return NotifyEventCertificate, true
 	}
+	// Backup intentionally has no case: it sends a built-in message and is
+	// never resolved through template bindings.
 	return "", false
 }
 
-// ValidateNotifyEvent reports whether a template event is one of the two the
-// application sends.
+// ValidateNotifyEvent reports whether a template event is one of the two
+// templates may use. The backup log event is deliberately not valid here.
 func ValidateNotifyEvent(event string) error {
 	switch event {
 	case NotifyEventDDNS, NotifyEventCertificate:

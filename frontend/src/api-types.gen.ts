@@ -1176,10 +1176,10 @@ export interface components {
         NotificationLog: {
             id: number;
             /** @enum {string} */
-            owner_type: "task" | "certificate";
+            owner_type: "task" | "certificate" | "backup";
             owner_id?: number | null;
             /** @enum {string} */
-            event: "ddns" | "certificate";
+            event: "ddns" | "certificate" | "backup";
             channel_id: number;
             /** @description Snapshot taken at send time, so the row stays readable after the channel is deleted. */
             channel_name: string;

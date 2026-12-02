@@ -24,3 +24,14 @@ func TestNotificationListScanReadsTheStoredList(t *testing.T) {
 		t.Fatalf("list = %+v", list)
 	}
 }
+
+// Backup is a log event, not a template one. If it ever becomes valid here,
+// default bindings could silently skip the failure message again.
+func TestValidateNotifyEventRejectsBackup(t *testing.T) {
+	if err := ValidateNotifyEvent(NotifyEventBackup); err == nil {
+		t.Fatal("backup must not be accepted as a template event")
+	}
+	if _, ok := NotifyEventForOwner(NotifyOwnerBackup); ok {
+		t.Fatal("backup must not be resolved through a template binding")
+	}
+}

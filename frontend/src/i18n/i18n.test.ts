@@ -28,6 +28,27 @@ function placeholders(text: string): string[] {
   return Array.from(text.matchAll(/\{([^}]+)\}/g), (match) => match[1]).sort()
 }
 
+/**
+ * Copy that is deliberately identical in both languages. A key that is no
+ * longer in the dictionary is dead policy: it can hide a future translation
+ * that stopped being intentional, so the test below checks the list itself.
+ */
+const ALLOWED_IDENTICAL = new Set<string>([
+  // Examples, not copy: the placeholder shows the shape of what to type.
+  'tasks.domainPlaceholder',
+  'records.hostPlaceholder',
+  'certificates.namePlaceholder',
+  'apiKeys.domainPlaceholder',
+  'ipPool.urlPlaceholder',
+  // Product terms: they are written this way in both languages.
+  'accounts.secretIdLabel',
+  'accounts.secretKeyLabel',
+  'notifications.serverPlaceholder',
+  'notifications.addressPlaceholder',
+  'notifications.topicPlaceholder',
+  'notifications.tagsPlaceholder',
+])
+
 describe('locales', () => {
   const source = flatten(zh as unknown as Record<string, unknown>)
   const translated = flatten(en as unknown as Record<string, unknown>)
@@ -51,31 +72,20 @@ describe('locales', () => {
     expect(wrong).toEqual([])
   })
 
+  it('keeps every allowance tied to a real key', () => {
+    const stale = [...ALLOWED_IDENTICAL].filter((key) => !(key in source))
+    expect(stale).toEqual([])
+  })
+
   it('translates everything outside the allowlist', () => {
     // A copy that is byte-for-byte identical to the source is either a term no
     // Chinese page would translate or work that was skipped. Spelling those
     // out beats a quota: the list is the decision, and adding to it is a
     // deliberate act rather than bumping a number.
-    const ALLOWED = new Set<string>([
-      // Examples, not copy: the placeholder shows the shape of what to type.
-      'tasks.domainPlaceholder',
-      'tasks.subdomainPlaceholder',
-      'records.hostPlaceholder',
-      'certificates.namePlaceholder',
-      'apiKeys.domainPlaceholder',
-      'ipPool.urlPlaceholder',
-      // Product terms: they are written this way in both languages.
-      'accounts.secretIdLabel',
-      'accounts.secretKeyLabel',
-      'notifications.serverPlaceholder',
-      'notifications.addressPlaceholder',
-      'notifications.topicPlaceholder',
-      'notifications.tagsPlaceholder',
-    ])
     const identical = Object.keys(source)
       .filter((key) => translated[key] === source[key])
       .filter((key) => /[a-z]{4,}/i.test(source[key]))
-      .filter((key) => !ALLOWED.has(key))
+      .filter((key) => !ALLOWED_IDENTICAL.has(key))
     expect(identical).toEqual([])
   })
 })
@@ -100,7 +110,9 @@ function sourceFiles(dir: string): string[] {
       return sourceFiles(path)
     }
     if (!/\.tsx?$/.test(entry)) return []
-    if (path.endsWith('i18n.test.ts')) return []
+    // Tests quote keys as expectations; only production call sites are proof
+    // that a dictionary key is still in use.
+    if (/\.(test|spec)\.tsx?$/.test(entry)) return []
     return [path]
   })
 }
@@ -118,8 +130,8 @@ function stripComments(source: string): string {
  * that is exactly a dictionary key, because navigation titles and other message
  * keys are passed around as data rather than called.
  *
- * A line may opt out with `i18n-exempt`, for a test that checks the fallback of
- * a key deliberately absent.
+ * A line may opt out with `i18n-exempt` when a production call site builds a
+ * key the scanner cannot see.
  */
 function referencedKeys(source: string, known: Set<string>): string[] {
   const found: string[] = []

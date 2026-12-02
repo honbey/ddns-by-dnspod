@@ -145,11 +145,14 @@ type PublicIPHistory struct {
 // TableName specifies the table name
 func (PublicIPHistory) TableName() string { return "public_ip_history" }
 
-// Notification events. A template belongs to one of them; a binding inherits
-// the event from the task or certificate that owns it.
+// Notification events. A template belongs to one of the first two; a binding
+// inherits the event from the task or certificate that owns it. Backup is a
+// log-only event for system announcements: it deliberately has no template,
+// so ValidateNotifyEvent still refuses it for templates.
 const (
 	NotifyEventDDNS        = "ddns"
 	NotifyEventCertificate = "certificate"
+	NotifyEventBackup      = "backup"
 )
 
 // NotifyChannel is a notification channel. Config holds type specific JSON:

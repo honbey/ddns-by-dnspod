@@ -13,6 +13,7 @@ import {
   updateTask,
 } from '@/features/tasks/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
 import { describeRunMessage } from '@/lib/describe-run-message'
 import { mapBounded } from '@/lib/lists'
 import { type DDNSTask } from '@/lib/types'
@@ -105,7 +106,7 @@ export function Tasks() {
     onSuccess: async (task) => {
       await invalidate()
       toast.success(
-        t(task.enabled ? 'tasks.resumedFor' : 'tasks.pausedFor', { host: hostLabel(task) })
+        t(task.enabled ? 'tasks.enabledFor' : 'tasks.disabledFor', { host: hostLabel(task) })
       )
     },
   })
@@ -119,7 +120,7 @@ export function Tasks() {
       if (result.status === 'FAIL') {
         // One failing host is what the toast is about; the count message the
         // server wraps around it would read as a second sentence.
-        const failed = (result.records ?? []).find((row) => row.status === 'FAIL')
+        const failed = (result.records ?? []).find((row) => row.result === 'FAIL')
         toast.error(
           t('tasks.runFailedResult', {
             host,
@@ -163,8 +164,7 @@ export function Tasks() {
       try {
         await runAsync(id)
       } catch {
-        // Reported by the mutation's own onError; caught here so one failed
-        // task does not drain the pool and strand the rest.
+        // One failed task must not drain the pool and strand the rest.
       } finally {
         setRunProgress((state) => (state ? { ...state, done: state.done + 1 } : state))
       }
@@ -248,9 +248,7 @@ export function Tasks() {
             onBulkSetEnabled={(selected, enabled) =>
               selected
                 .filter((task) => task.enabled !== enabled)
-                // Toasted by the mutation's own onError; caught only so the
-                // rejection is not left unhandled.
-                .forEach((task) => void toggle(task).catch(() => {}))
+                .forEach((task) => void toggle(task).catch(swallowReportedError))
             }
             onBulkDelete={setRemoving}
           />
@@ -266,9 +264,7 @@ export function Tasks() {
           try {
             await save({ id: editing?.id, input })
           } catch {
-            // Swallowed: the global mutation handler has already reported the
-            // failure, with the server's own wording, and the dialog is left
-            // open so what was typed is still there to retry with.
+            // Keep the dialog open so what was typed can be retried.
           }
         }}
       />
@@ -289,9 +285,9 @@ export function Tasks() {
         }
         desc={t('tasks.removeDescription')}
         confirmText={t('common.delete')}
-        // Toasted by the global mutation handler; caught only so the rejection
-        // is not left unhandled.
-        handleConfirm={() => void remove((removing ?? []).map((task) => task.id)).catch(() => {})}
+        handleConfirm={() =>
+          void remove((removing ?? []).map((task) => task.id)).catch(swallowReportedError)
+        }
       />
     </>
   )

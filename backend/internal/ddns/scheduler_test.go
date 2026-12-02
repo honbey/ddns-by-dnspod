@@ -109,8 +109,8 @@ func TestRunGroupProbesOnceForTheWholeGroup(t *testing.T) {
 		t.Fatalf("results = %d, want one per task (%d)", len(results), len(tasks))
 	}
 	for i, r := range results {
-		if r.Status != model.StatusFAIL {
-			t.Errorf("task %d: status = %q, want FAIL: the group shares one probe, so all fail together", i, r.Status)
+		if r.Result != model.StatusFAIL {
+			t.Errorf("task %d: status = %q, want FAIL: the group shares one probe, so all fail together", i, r.Result)
 		}
 	}
 }

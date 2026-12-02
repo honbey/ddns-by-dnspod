@@ -2,6 +2,7 @@ package ddns
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -142,5 +143,45 @@ func TestARunThatWasCancelledRecordsNoFailure(t *testing.T) {
 	if stored.FailCount != 0 || stored.LastStatus == model.StatusFAIL {
 		t.Fatalf("fail_count = %d, last_status = %q: a cancelled run is not a failure",
 			stored.FailCount, stored.LastStatus)
+	}
+}
+
+// The manual-run answer uses the same host/result vocabulary as a history
+// entry, so a client reads one shape whichever endpoint it calls.
+func TestTaskRunUsesHostAndResult(t *testing.T) {
+	run := &TaskRun{
+		TaskID:  1,
+		Status:  model.StatusOK,
+		Changed: true,
+		Records: []*Result{{
+			TaskID:     1,
+			Domain:     "example.com",
+			Host:       "home",
+			RecordType: "A",
+			Result:     model.StatusOK,
+			Message:    "changed",
+			Changed:    true,
+		}},
+	}
+	raw, err := json.Marshal(run)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded struct {
+		Status  string `json:"status"`
+		Records []struct {
+			Host   string `json:"host"`
+			Result string `json:"result"`
+		} `json:"records"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if decoded.Status != model.StatusOK || len(decoded.Records) != 1 {
+		t.Fatalf("run = %+v", decoded)
+	}
+	record := decoded.Records[0]
+	if record.Host != "home" || record.Result != model.StatusOK {
+		t.Fatalf("record = %+v, want host/result", record)
 	}
 }

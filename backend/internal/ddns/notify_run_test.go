@@ -23,11 +23,11 @@ func changedRow(sub, oldIP, newIP string) *Result {
 	return &Result{
 		TaskID:     1,
 		Domain:     "example.com",
-		SubDomain:  sub,
+		Host:       sub,
 		RecordType: "A",
 		OldIP:      oldIP,
 		NewIP:      newIP,
-		Status:     model.StatusOK,
+		Result:     model.StatusOK,
 		Message:    oldIP + " -> " + newIP,
 		Changed:    true,
 		notify:     true,
@@ -38,10 +38,10 @@ func failedRow(sub, ip, reason string) *Result {
 	return &Result{
 		TaskID:     1,
 		Domain:     "example.com",
-		SubDomain:  sub,
+		Host:       sub,
 		RecordType: "A",
 		OldIP:      ip,
-		Status:     model.StatusFAIL,
+		Result:     model.StatusFAIL,
 		Message:    reason,
 		notify:     true,
 	}
@@ -226,11 +226,11 @@ func TestBuildRunMessageDoesNotCountUnchangedRowsAsUpdated(t *testing.T) {
 	unchanged := &Result{
 		TaskID:     1,
 		Domain:     "example.com",
-		SubDomain:  "old",
+		Host:       "old",
 		RecordType: "A",
 		OldIP:      "1.2.3.4",
 		NewIP:      "1.2.3.4",
-		Status:     model.StatusSKIP,
+		Result:     model.StatusSKIP,
 		Message:    "IP unchanged (1.2.3.4)",
 		notify:     true,
 	}

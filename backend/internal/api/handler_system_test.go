@@ -48,6 +48,27 @@ func TestFrontendConfigReportsTheCapabilities(t *testing.T) {
 	}
 }
 
+// The answer speaks v4/v6 like the request, not the detector's A/AAAA.
+func TestCurrentIPAnswersInTheRequestedFamily(t *testing.T) {
+	srv, cfg := newTestServer(t)
+
+	rec := do(t, srv, cfg, http.MethodGet, "/api/ip?family=v6", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Data struct {
+			Family string `json:"family"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode the answer: %v (%s)", err, rec.Body.String())
+	}
+	if body.Data.Family != "v6" {
+		t.Fatalf("family = %q, want v6: %s", body.Data.Family, rec.Body.String())
+	}
+}
+
 func TestFrontendConfigReportsTheCertificateManager(t *testing.T) {
 	srv, cfg := newTestServer(t, func(cfg *config.Config) { cfg.ACME.Enabled = true })
 

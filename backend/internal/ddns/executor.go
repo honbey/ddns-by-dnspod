@@ -19,16 +19,20 @@ import (
 	"ddns-by-dnspod/internal/store"
 )
 
-// Result is the outcome of a single task run
+// Result is the outcome of a single host in a task run. Its fields match
+// model.DDNSHistory: the same row is what the history stores.
+//
+// Result.Result is one of OK, FAIL or SKIP; keep that list in sync with the
+// RunRecord.result enum in openapi.yml.
 type Result struct {
 	TaskID      uint    `json:"task_id"`
 	Domain      string  `json:"domain"`
-	SubDomain   string  `json:"sub_domain"`
+	Host        string  `json:"host"`
 	RecordType  string  `json:"record_type"`
 	RecordID    *uint64 `json:"record_id"`
 	OldIP       string  `json:"old_ip"`
 	NewIP       string  `json:"new_ip"`
-	Status      string  `json:"status"`
+	Result      string  `json:"result"`
 	Message     string  `json:"message"`
 	Changed     bool    `json:"changed"`
 	DurationSec *int64  `json:"duration_sec"`
@@ -136,7 +140,7 @@ func summarizeTask(task *model.DDNSTask, rows []*Result) *TaskRun {
 			continue
 		}
 		attempted++
-		switch row.Status {
+		switch row.Result {
 		case model.StatusFAIL:
 			result.Status = model.StatusFAIL
 			if result.Message == "" {
@@ -167,7 +171,7 @@ func summarizeTask(task *model.DDNSTask, rows []*Result) *TaskRun {
 func countStatus(rows []*Result, status string) int {
 	n := 0
 	for _, row := range rows {
-		if row != nil && row.Status == status {
+		if row != nil && row.Result == status {
 			n++
 		}
 	}
@@ -214,10 +218,10 @@ func (e *Executor) runGroup(ctx context.Context, tasks []*model.DDNSTask) []*Res
 				outcomes[i] = append(outcomes[i], &Result{
 					TaskID:     task.ID,
 					Domain:     task.Domain,
-					SubDomain:  host,
+					Host:       host,
 					RecordType: task.RecordType,
 					OldIP:      task.CurrentIP,
-					Status:     model.StatusSKIP,
+					Result:     model.StatusSKIP,
 					Message:    "previous run still in flight, skipped",
 				})
 			}
@@ -353,9 +357,8 @@ func (e *Executor) runGroup(ctx context.Context, tasks []*model.DDNSTask) []*Res
 	return flattenResults(outcomes)
 }
 
-// hostsOf falls back to the apex for a row written before hosts became a list.
-// The migration should have filled it; this keeps a broken row runnable rather
-// than silently updating nothing.
+// hostsOf falls back to the apex for a legacy or hand-edited row with no
+// hosts, so the task still runs instead of updating nothing.
 func hostsOf(task *model.DDNSTask) []string {
 	if len(task.Hosts) == 0 {
 		return []string{"@"}
@@ -428,7 +431,7 @@ func (e *Executor) applyHost(ctx context.Context, cli *dnspod.Client, task *mode
 	result := &Result{
 		TaskID:     task.ID,
 		Domain:     task.Domain,
-		SubDomain:  host,
+		Host:       host,
 		RecordType: task.RecordType,
 		OldIP:      rec.Value,
 		NewIP:      ip,
@@ -438,7 +441,7 @@ func (e *Executor) applyHost(ctx context.Context, cli *dnspod.Client, task *mode
 
 	// IP unchanged: no history, so the table is not flooded
 	if rec.Value == ip {
-		result.Status = model.StatusSKIP
+		result.Result = model.StatusSKIP
 		result.Message = fmt.Sprintf("IP unchanged (%s)", ip)
 		slog.Info("address unchanged", "task", task.ID, "name", host+"."+task.Domain, "address", ip)
 		return result
@@ -464,12 +467,12 @@ func (e *Executor) applyHost(ctx context.Context, cli *dnspod.Client, task *mode
 
 	if err := cli.ModifyRecord(ctx, task.Domain, rec.RecordID, input); err != nil {
 		slog.Error("could not update the record", "task", task.ID, "name", host+"."+task.Domain, "error", err)
-		result.Status = model.StatusFAIL
+		result.Result = model.StatusFAIL
 		result.Message = "the record could not be updated"
 		return result
 	}
 
-	result.Status = model.StatusOK
+	result.Result = model.StatusOK
 	result.Changed = true
 	result.Message = fmt.Sprintf("%s -> %s", rec.Value, ip)
 	slog.Info("record updated", "task", task.ID, "name", host+"."+task.Domain, "from", rec.Value, "to", ip)
@@ -485,11 +488,11 @@ func (e *Executor) untouched(task *model.DDNSTask, host, ip string) *Result {
 	return &Result{
 		TaskID:     task.ID,
 		Domain:     task.Domain,
-		SubDomain:  host,
+		Host:       host,
 		RecordType: task.RecordType,
 		OldIP:      task.CurrentIP,
 		NewIP:      ip,
-		Status:     model.StatusSKIP,
+		Result:     model.StatusSKIP,
 		Message:    runEndedMessage,
 	}
 }
@@ -500,10 +503,10 @@ func failedResult(task *model.DDNSTask, host, ip, reason string) *Result {
 	return &Result{
 		TaskID:     task.ID,
 		Domain:     task.Domain,
-		SubDomain:  host,
+		Host:       host,
 		RecordType: task.RecordType,
 		NewIP:      ip,
-		Status:     model.StatusFAIL,
+		Result:     model.StatusFAIL,
 		Message:    reason,
 		attempted:  true,
 	}
@@ -534,7 +537,7 @@ func (e *Executor) finalizeTask(task *model.DDNSTask, rows []*Result, ip string)
 			continue
 		}
 		attempted = append(attempted, row)
-		switch row.Status {
+		switch row.Result {
 		case model.StatusFAIL:
 			failed = append(failed, row)
 		case model.StatusOK:
@@ -614,12 +617,12 @@ func (e *Executor) writeHistory(task *model.DDNSTask, r *Result) {
 	entry := model.DDNSHistory{
 		TaskID:      &task.ID,
 		Domain:      r.Domain,
-		Host:        r.SubDomain,
+		Host:        r.Host,
 		RecordType:  r.RecordType,
 		RecordID:    r.RecordID,
 		OldIP:       r.OldIP,
 		NewIP:       r.NewIP,
-		Result:      r.Status,
+		Result:      r.Result,
 		Message:     r.Message,
 		DurationSec: r.DurationSec,
 	}
@@ -725,19 +728,22 @@ func buildRunMessage(results []*Result) (notifier.Message, bool) {
 	lines := make([]string, 0, len(rows))
 	records := make([]notifier.Record, 0, len(rows))
 	for _, r := range rows {
-		switch r.Status {
+		switch r.Result {
 		case model.StatusFAIL:
 			failed++
 		case model.StatusOK:
 			changed++
 		}
-		lines = append(lines, fmt.Sprintf("%s.%s (%s) %s", r.SubDomain, r.Domain, r.RecordType, r.Message))
+		lines = append(lines, fmt.Sprintf("%s.%s (%s) %s", r.Host, r.Domain, r.RecordType, r.Message))
+		// The notification context keeps SubDomain/Status: those are the
+		// published template field names, and renaming them here would silently
+		// break every template written against them.
 		records = append(records, notifier.Record{
-			SubDomain:  r.SubDomain,
+			SubDomain:  r.Host,
 			RecordType: r.RecordType,
 			OldIP:      r.OldIP,
 			NewIP:      r.NewIP,
-			Status:     r.Status,
+			Status:     r.Result,
 			Message:    r.Message,
 		})
 	}
@@ -770,7 +776,7 @@ func buildRunMessage(results []*Result) (notifier.Message, bool) {
 		Status:     status,
 		Event:      model.NotifyEventDDNS,
 		Domain:     first.Domain,
-		SubDomain:  first.SubDomain,
+		SubDomain:  first.Host,
 		RecordType: first.RecordType,
 		OldIP:      first.OldIP,
 		NewIP:      first.NewIP,

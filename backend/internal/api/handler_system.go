@@ -9,6 +9,7 @@ import (
 	"ddns-by-dnspod/internal/api/middleware"
 	"ddns-by-dnspod/internal/config"
 	"ddns-by-dnspod/internal/ipdetect"
+	"ddns-by-dnspod/internal/model"
 )
 
 // health is the health check endpoint used by container probes
@@ -84,9 +85,13 @@ func (s *Server) frontendConfig(c *gin.Context) {
 
 // currentIP detects the current public IP; family is v4 or v6
 func (s *Server) currentIP(c *gin.Context) {
+	// The detector addresses a family by the record type it writes (A/AAAA);
+	// the API answers in the request's own vocabulary (v4/v6).
 	family := ipdetect.V4
+	answerFamily := model.IPFamilyV4
 	if c.DefaultQuery("family", "v4") == "v6" {
 		family = ipdetect.V6
+		answerFamily = model.IPFamilyV6
 	}
 
 	ip, err := s.detector.Detect(c.Request.Context(), family)
@@ -97,8 +102,8 @@ func (s *Server) currentIP(c *gin.Context) {
 		// The reason names the detection endpoints, which are deployment
 		// configuration, so it goes to the log instead of the response
 		slog.Error("could not detect the public address", "family", family, "rid", middleware.RequestIDFrom(c), "error", err)
-		ok(c, gin.H{"ip": "", "family": family, "available": false})
+		ok(c, gin.H{"ip": "", "family": answerFamily, "available": false})
 		return
 	}
-	ok(c, gin.H{"ip": ip, "family": family, "available": true})
+	ok(c, gin.H{"ip": ip, "family": answerFamily, "available": true})
 }

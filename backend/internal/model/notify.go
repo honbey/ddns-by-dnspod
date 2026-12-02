@@ -2,7 +2,6 @@ package model
 
 import (
 	"database/sql/driver"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
@@ -22,35 +21,20 @@ func (h HeaderMap) Value() (driver.Value, error) {
 	if len(h) == 0 {
 		return "{}", nil
 	}
-	raw, err := json.Marshal(h)
-	if err != nil {
-		return nil, fmt.Errorf("encode headers: %w", err)
-	}
-	return string(raw), nil
+	return encodeJSONColumn("headers", h)
 }
 
 func (h *HeaderMap) Scan(value any) error {
-	var raw []byte
-	switch v := value.(type) {
-	case nil:
-		*h = nil
-		return nil
-	case string:
-		raw = []byte(v)
-	case []byte:
-		raw = v
-	default:
-		return fmt.Errorf("scan headers: unsupported value type %T", value)
-	}
-	if len(raw) == 0 || string(raw) == "null" {
-		*h = nil
-		return nil
-	}
 	var parsed map[string]string
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return fmt.Errorf("decode headers: %w", err)
+	ok, err := decodeJSONColumn("headers", value, &parsed)
+	if err != nil {
+		return err
 	}
-	*h = parsed
+	if ok {
+		*h = parsed
+	} else {
+		*h = nil
+	}
 	return nil
 }
 
@@ -74,32 +58,13 @@ func (n NotificationList) Value() (driver.Value, error) {
 	if len(n) == 0 {
 		return "[]", nil
 	}
-	raw, err := json.Marshal(n)
-	if err != nil {
-		return nil, fmt.Errorf("encode notifications: %w", err)
-	}
-	return string(raw), nil
+	return encodeJSONColumn("notifications", n)
 }
 
 func (n *NotificationList) Scan(value any) error {
-	var raw []byte
-	switch v := value.(type) {
-	case nil:
-		*n = nil
-		return nil
-	case string:
-		raw = []byte(v)
-	case []byte:
-		raw = v
-	default:
-		return fmt.Errorf("scan notifications: unsupported value type %T", value)
-	}
-	if len(raw) == 0 || string(raw) == "null" {
-		*n = nil
-		return nil
-	}
 	var parsed []NotificationRef
-	if err := json.Unmarshal(raw, &parsed); err != nil {
+	ok, err := decodeJSONColumn("notifications", value, &parsed)
+	if err != nil {
 		// A list that cannot be read is treated as no list at all: failing
 		// here would take the whole row down with it, and a task that cannot be
 		// read is a task that neither runs nor appears in the list.
@@ -107,7 +72,11 @@ func (n *NotificationList) Scan(value any) error {
 		*n = nil
 		return nil
 	}
-	*n = parsed
+	if ok {
+		*n = parsed
+	} else {
+		*n = nil
+	}
 	return nil
 }
 

@@ -64,7 +64,11 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/Family" }
       responses:
-        "200": { $ref: "#/components/responses/Data" , description: ok }
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeOfPublicIP" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/settings/ip-pool:
@@ -1221,6 +1225,16 @@ components:
             providerName: { type: string }
             logoutUrlTemplate: { type: string }
 
+    PublicIP:
+      type: object
+      required: [ip, family, available]
+      properties:
+        ip: { type: string }
+        family: { type: string, enum: [v4, v6] }
+        available:
+          type: boolean
+          description: False when this host has no usable egress address of the family.
+
     Paged:
       type: object
       required: [total, page, page_size]
@@ -1477,16 +1491,16 @@ components:
           items: { $ref: "#/components/schemas/RunRecord" }
     RunRecord:
       type: object
-      required: [sub_domain, record_type, status, message, changed]
+      required: [host, record_type, result, message, changed]
       properties:
         task_id: { type: integer }
         domain: { type: string }
-        sub_domain: { type: string }
+        host: { type: string }
         record_type: { type: string }
         record_id: { type: integer, nullable: true }
         old_ip: { type: string }
         new_ip: { type: string }
-        status: { type: string }
+        result: { type: string, enum: [OK, FAIL, SKIP] }
         message: { type: string }
         changed: { type: boolean }
         duration_sec: { type: integer, nullable: true }
@@ -2100,6 +2114,12 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/PagedNotificationLog" }
+    EnvelopeOfPublicIP:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/PublicIP" }
 
 security:
   - BearerAuth: []

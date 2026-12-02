@@ -85,6 +85,9 @@ make version
   靠全表扫描，计划迁回独立表（本次未做）
 - **两套历史**：`ddns_history` 按任务；`public_ip_history` 按主机（一行一个地址与其生效时刻，
   持续时间写在被替换的那一行，仍在用的地址没有持续时间）
+- **结果字段命名**：单主机的一次变更结果统一为 `host`/`result`（`ddns.Result`、`ddns_history`、
+  `HistoryEntry`、`RunRecord`）；任务与证书的当前状态仍用 `last_status`。通知模板的
+  `SubDomain`/`Status` 是对外字段名，为兼容既有模板保持不动
 - **数据模型**：`DDNSTask` 声明 `Account` 关联，故 `account_id` 有外键；`Certificate` 不声明。
   删账号的引用检查在 `deleteAccount`（任务 + 证书），外键是兜底
 - **证书**：`internal/acme` 只做 DNS-01，TXT 记录复用 `internal/dnspod` 与所选账号；文件写

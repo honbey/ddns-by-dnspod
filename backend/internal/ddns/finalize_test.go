@@ -45,8 +45,8 @@ func TestFinalizeTaskCountsOneFailurePerRun(t *testing.T) {
 	e := &Executor{store: st, sched: config.SchedulerConfig{FailThreshold: 3}}
 
 	rows := []*Result{
-		{TaskID: task.ID, Domain: task.Domain, SubDomain: "@", Status: model.StatusOK, Changed: true, attempted: true},
-		{TaskID: task.ID, Domain: task.Domain, SubDomain: "www", Status: model.StatusFAIL, Message: "no matching record", attempted: true},
+		{TaskID: task.ID, Domain: task.Domain, Host: "@", Result: model.StatusOK, Changed: true, attempted: true},
+		{TaskID: task.ID, Domain: task.Domain, Host: "www", Result: model.StatusFAIL, Message: "no matching record", attempted: true},
 	}
 	e.finalizeTask(task, rows, "1.2.3.4")
 
@@ -74,7 +74,7 @@ func TestFinalizeTaskCountsOneFailurePerRun(t *testing.T) {
 		t.Fatalf("reload between runs: %v", err)
 	}
 	e.finalizeTask(task, []*Result{
-		{TaskID: task.ID, Domain: task.Domain, SubDomain: "www", Status: model.StatusFAIL, Message: "again", attempted: true},
+		{TaskID: task.ID, Domain: task.Domain, Host: "www", Result: model.StatusFAIL, Message: "again", attempted: true},
 	}, "1.2.3.4")
 	if err := st.DB().First(&stored, task.ID).Error; err != nil {
 		t.Fatalf("reload: %v", err)
@@ -98,8 +98,8 @@ func TestFinalizeTaskTreatsAnUnchangedRunAsSkip(t *testing.T) {
 	e := &Executor{store: st, sched: config.SchedulerConfig{FailThreshold: 3}}
 
 	e.finalizeTask(task, []*Result{
-		{TaskID: task.ID, Domain: task.Domain, SubDomain: "@", Status: model.StatusSKIP, attempted: true},
-		{TaskID: task.ID, Domain: task.Domain, SubDomain: "www", Status: model.StatusSKIP, attempted: true},
+		{TaskID: task.ID, Domain: task.Domain, Host: "@", Result: model.StatusSKIP, attempted: true},
+		{TaskID: task.ID, Domain: task.Domain, Host: "www", Result: model.StatusSKIP, attempted: true},
 	}, "1.2.3.4")
 
 	var stored model.DDNSTask
@@ -125,8 +125,8 @@ func TestFinalizeTaskIgnoresUntouchedRows(t *testing.T) {
 	e := &Executor{store: st, sched: config.SchedulerConfig{FailThreshold: 3}}
 
 	rows := []*Result{
-		{TaskID: task.ID, Domain: task.Domain, SubDomain: "@", Status: model.StatusSKIP, Message: runEndedMessage},
-		{TaskID: task.ID, Domain: task.Domain, SubDomain: "www", Status: model.StatusSKIP, Message: runEndedMessage},
+		{TaskID: task.ID, Domain: task.Domain, Host: "@", Result: model.StatusSKIP, Message: runEndedMessage},
+		{TaskID: task.ID, Domain: task.Domain, Host: "www", Result: model.StatusSKIP, Message: runEndedMessage},
 	}
 	e.finalizeTask(task, rows, "1.2.3.4")
 
@@ -145,8 +145,8 @@ func TestFinalizeTaskIgnoresUntouchedRows(t *testing.T) {
 func TestSummarizeTask(t *testing.T) {
 	task := &model.DDNSTask{ID: 7, Domain: "example.com", Hosts: model.HostList{"@", "www"}}
 	run := summarizeTask(task, []*Result{
-		{Status: model.StatusOK, Changed: true, attempted: true},
-		{Status: model.StatusFAIL, Message: "boom", attempted: true},
+		{Result: model.StatusOK, Changed: true, attempted: true},
+		{Result: model.StatusFAIL, Message: "boom", attempted: true},
 	})
 	if run.Status != model.StatusFAIL || !run.Changed || run.TaskID != 7 {
 		t.Fatalf("unexpected run: %+v", run)

@@ -34,6 +34,7 @@ export type IPSource = components['schemas']['IPSource']
 export type IPSourceInput = components['schemas']['IPSourceInput']
 export type APIKey = components['schemas']['APIKey']
 export type APIKeyCreated = components['schemas']['APIKeyCreated']
+export type PublicIP = components['schemas']['PublicIP']
 
 // The document binds `items` to one schema per listing rather than leaving it
 // generic, so a page carries the name of what it holds.

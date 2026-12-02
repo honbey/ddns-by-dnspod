@@ -837,6 +837,13 @@ export interface components {
                 logoutUrlTemplate: string;
             };
         };
+        PublicIP: {
+            ip: string;
+            /** @enum {string} */
+            family: "v4" | "v6";
+            /** @description False when this host has no usable egress address of the family. */
+            available: boolean;
+        };
         Paged: {
             total: number;
             page: number;
@@ -1033,12 +1040,13 @@ export interface components {
         RunRecord: {
             task_id?: number;
             domain?: string;
-            sub_domain: string;
+            host: string;
             record_type: string;
             record_id?: number | null;
             old_ip?: string;
             new_ip?: string;
-            status: string;
+            /** @enum {string} */
+            result: "OK" | "FAIL" | "SKIP";
             message: string;
             changed: boolean;
             duration_sec?: number | null;
@@ -1445,6 +1453,9 @@ export interface components {
         EnvelopeOfPagedNotificationLog: components["schemas"]["Envelope"] & {
             data?: components["schemas"]["PagedNotificationLog"];
         };
+        EnvelopeOfPublicIP: components["schemas"]["Envelope"] & {
+            data?: components["schemas"]["PublicIP"];
+        };
     };
     responses: {
         /** @description The caller can fix it. */
@@ -1649,7 +1660,14 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description ok */
-            200: components["responses"]["Data"];
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeOfPublicIP"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
         };
     };

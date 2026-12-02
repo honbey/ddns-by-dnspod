@@ -40,7 +40,7 @@ func v1Request(t *testing.T, srv *Server, cfg *config.Config, method, path, key 
 
 	req := httptest.NewRequest(method, path, nil)
 	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("X-Api-Key", key)
 	}
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -63,6 +63,26 @@ func TestPublicAPIRequiresAKey(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "missing API key") {
 		t.Fatalf("body = %s, want the missing key message", rec.Body.String())
+	}
+}
+
+// The public API does not share the browser's Bearer credential: a valid key
+// sent as a Bearer token is still no key at all.
+func TestPublicAPIRejectsBearer(t *testing.T) {
+	srv, cfg := newTestServer(t)
+	key := "ddp_" + strings.Repeat("0", 64)
+	newAPIKeyRow(t, srv, key, "example.com", 1, true)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	srv.RegisterRoutes(r, *cfg)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/domains/example.com/records", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("want 401 for a Bearer key, got %d (%s)", rec.Code, rec.Body.String())
 	}
 }
 
@@ -202,7 +222,7 @@ func TestAPIKeyCallsAreVisibleInTheAuditIdentity(t *testing.T) {
 		c.String(http.StatusOK, middleware.CurrentUser(c))
 	})
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
-	req.Header.Set("Authorization", "Bearer ddp_key")
+	req.Header.Set("X-Api-Key", "ddp_key")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
@@ -221,7 +241,7 @@ func TestAPIKeyUsageIsRecorded(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodGet, "/x", nil)
-	c.Request.Header.Set("Authorization", "Bearer ddp_key")
+	c.Request.Header.Set("X-Api-Key", "ddp_key")
 	middleware.APIKeyAuth(srv.store.DB())(c)
 
 	var stored model.APIKey

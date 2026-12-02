@@ -44,8 +44,8 @@ func notFound(c *gin.Context, message string) {
 	fail(c, http.StatusNotFound, message)
 }
 
-// serverError logs the cause and returns only the request id. A cancelled
-// request is a closed tab, not a fault.
+// serverError logs the cause and answers with a generic message plus the
+// request id. A cancelled request is a closed tab, not a fault.
 func serverError(c *gin.Context, err error) {
 	if errors.Is(err, context.Canceled) {
 		slog.Debug("request canceled by the caller",

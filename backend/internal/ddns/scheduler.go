@@ -27,8 +27,7 @@ type Scheduler struct {
 	cron    *cron.Cron
 	enabled bool
 	mu      sync.Mutex
-	// One entry per distinct schedule, not per task: a tick runs every task
-	// that shares it, so they can share one probe and one record listing.
+	// One entry per distinct schedule, not per task.
 	entryIDs  []cron.EntryID
 	taskCount int
 }
@@ -83,10 +82,7 @@ func (s *Scheduler) Reload() error {
 		return fmt.Errorf("load DDNS tasks: %w", err)
 	}
 
-	// Tasks that share a schedule are dispatched by a single entry. They would
-	// otherwise be independent goroutines on the same tick, each probing the
-	// public address and each listing the same domain's records, which is pure
-	// waste when one host keeps a dozen subdomains up to date.
+	// One dispatch per schedule shares a single probe and record listing.
 	bySpec := make(map[string][]uint)
 	var specs []string
 	for i := range tasks {

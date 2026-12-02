@@ -38,11 +38,8 @@ func NewScheduler(manager *Manager) *Scheduler {
 	}
 }
 
-// Start adds the tick and arranges the one-off check after boot.
-//
-// The tick alone is not enough: a schedule measured in days can fall inside a
-// restart, and a certificate that came due in that window would wait for the
-// next tick - a month, with the default - while a check at start catches it.
+// Start adds the tick and arranges the one-off check after boot; see
+// Manager.RenewDueNow for why the check is needed.
 func (s *Scheduler) Start() error {
 	if !s.manager.Enabled() {
 		// Nothing issues while this is off, the button included: the API

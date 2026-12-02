@@ -453,14 +453,10 @@ func (s *Server) testIPSource(c *gin.Context) {
 		if recErr := s.store.RecordIPSourceResult(row.ID, err); recErr != nil {
 			slog.Error("could not record the IP source result", "source", row.ID, "error", recErr)
 		}
-		reason := err.Error()
-		if len(reason) > 300 {
-			reason = reason[:300]
-		}
-		// The upstream reason goes back on purpose: telling the page why a
-		// custom JSON path is wrong is the whole point of this endpoint, and
-		// the text names the source URL the operator already owns.
-		badRequest(c, "the source did not answer with a usable address: "+reason)
+		// The reason is stored and logged; the answer stays generic like any
+		// other internal failure, so no upstream text crosses the boundary.
+		slog.Error("IP source probe failed", "source", row.ID, "error", err)
+		badRequest(c, "the source did not answer with a usable address")
 		return
 	}
 	if recErr := s.store.RecordIPSourceResult(row.ID, nil); recErr != nil {

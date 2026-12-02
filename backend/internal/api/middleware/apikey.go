@@ -60,10 +60,10 @@ func DisplayPrefix(plaintext string) string {
 
 // APIKeyAuth authenticates a request against the api_keys table.
 //
-// It is meant for the public API under /api/v1, which sits outside the reverse
-// proxy single sign-on: the caller is a script, not a browser session, so there
-// is no identity header to trust. Source IPs are deliberately not checked, the
-// whole point is that these calls come from the internet.
+// It authenticates the public API under /api/v1, which is meant for the CLI
+// and scripts: those calls do not carry the browser's Bearer token. Source IPs
+// are deliberately not checked, the whole point is that these calls come from
+// the internet.
 func APIKeyAuth(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		plaintext, err := KeyFromRequest(c)
@@ -144,17 +144,9 @@ func APIKeyFrom(c *gin.Context) (*model.APIKey, bool) {
 	return key, ok
 }
 
-// KeyFromRequest pulls the credential out of the request, accepting both the
-// standard Authorization header and the simpler X-Api-Key one.
+// KeyFromRequest pulls the credential out of X-Api-Key. The /api/v1 API does
+// not accept the browser's Bearer token.
 func KeyFromRequest(c *gin.Context) (string, error) {
-	if raw := strings.TrimSpace(c.GetHeader("Authorization")); raw != "" {
-		scheme, token, found := strings.Cut(raw, " ")
-		if found && strings.EqualFold(scheme, "Bearer") {
-			if token = strings.TrimSpace(token); token != "" {
-				return token, nil
-			}
-		}
-	}
 	if raw := strings.TrimSpace(c.GetHeader("X-Api-Key")); raw != "" {
 		return raw, nil
 	}
@@ -162,7 +154,7 @@ func KeyFromRequest(c *gin.Context) (string, error) {
 }
 
 func unauthorized(c *gin.Context, msg string) {
-	c.Header("WWW-Authenticate", "Bearer")
+	c.Header("WWW-Authenticate", "X-Api-Key")
 	abortJSON(c, http.StatusUnauthorized, msg)
 }
 

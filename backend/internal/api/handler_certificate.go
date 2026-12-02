@@ -442,12 +442,9 @@ func (s *Server) deleteCertificate(c *gin.Context) {
 	ok(c, gin.H{"deleted": id})
 }
 
-// issueCertificate starts an issuance and answers at once.
-//
-// The run is asynchronous because it outlives a request: the CA has to validate
-// a challenge and answers when it is done, which takes tens of seconds, while
-// the HTTP server gives up after one. The UI watches last_status - RUNNING
-// first, then OK or FAIL.
+// issueCertificate starts an issuance and answers at once. The run outlives
+// the request; see acme.Manager.Start for why it is asynchronous and how the
+// caller follows it through last_status.
 func (s *Server) issueCertificate(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {

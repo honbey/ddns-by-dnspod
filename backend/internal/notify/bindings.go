@@ -225,8 +225,7 @@ func Load(db *gorm.DB, lists map[uint]model.NotificationList) (map[uint][]Loaded
 // still addressed would silently stop notifications that were explicitly
 // configured.
 //
-// A row whose stored list cannot be read is skipped: one broken cell must not
-// take down the delete of an unrelated channel.
+// Unreadable rows are skipped as in Load.
 func Usage(db *gorm.DB, channelIDs, templateIDs []uint) (map[uint]int, map[uint]int, error) {
 	usedChannels := make(map[uint]int)
 	usedTemplates := make(map[uint]int)

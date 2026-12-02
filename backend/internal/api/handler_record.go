@@ -362,10 +362,10 @@ func (s *Server) batchCreateRecords(c *gin.Context) {
 	// that out, and a half-written batch is not what anyone asked for.
 	for i := range input.Items {
 		if err := prepareInput(&input.Items[i], false); err != nil {
-			// The wording says a rule applied to one of the entries, not which
-			// entry: the caller has the list in front of them.
+			// The wording says a rule applies to every item, not which one:
+			// the caller has the list in front of them.
 			if errors.Is(err, errRecordFieldsRequired) {
-				badRequest(c, err.Error()+" for every item")
+				badRequest(c, "this error applies to every item: "+err.Error())
 				return
 			}
 			badRequest(c, err.Error())

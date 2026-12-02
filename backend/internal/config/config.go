@@ -100,7 +100,8 @@ type BackupConfig struct {
 // requests and no reverse proxy has to be trusted, which is what makes the
 // server stateless.
 type OIDCConfig struct {
-	// Disabled turns off token verification and impersonates DisabledSub.
+	// Disabled turns off token verification and impersonates the subject
+	// returned by auth.Verifier.DevSub.
 	// Local development only - never enable it in production.
 	Disabled    bool   `mapstructure:"disabled"`
 	DisabledSub string `mapstructure:"disabled_sub"`

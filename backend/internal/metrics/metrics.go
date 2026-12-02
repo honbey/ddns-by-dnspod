@@ -3,8 +3,8 @@
 // One registry, not the global default: what a scrape sees is exactly what
 // this package registered, and a test can read it in isolation.
 //
-// Labels are chosen for cardinality: a route pattern (`/api/todos/:id`), never
-// a concrete path. A metric whose labels grow with the data is a metric that
+// Labels are chosen for cardinality: a route pattern (`/api/ddns/tasks/:id`),
+// never a concrete path. A metric whose labels grow with the data is a metric that
 // quietly grows the Prometheus bill until someone notices.
 package metrics
 

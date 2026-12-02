@@ -21,7 +21,6 @@ func WriteError(c *gin.Context, status int, message string) {
 	writeError(c, status, "", message)
 }
 
-// WriteCodedError adds the contract's optional code.
 func WriteCodedError(c *gin.Context, status int, code, message string) {
 	writeError(c, status, code, message)
 }

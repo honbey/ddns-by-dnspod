@@ -194,7 +194,7 @@ func NewClientWithCache(secretID, secretKey, endpoint string, timeoutSec int, tt
 		timeoutSec = 30
 	}
 
-	// Note: the new SDK uses common.NewCredential; credential.NewSecretIdSecretKey has been removed
+	// Credentials are built with common.NewCredential.
 	cred := tcCommon.NewCredential(secretID, secretKey)
 
 	cpf := profile.NewClientProfile()

@@ -132,8 +132,12 @@ func main() {
 	var showVersion bool
 	var runHealthcheck bool
 	var healthcheckURL string
+	var rekey bool
+	var rotateKey bool
 	flag.StringVar(&configPath, "c", "", "path to the config file (built-in defaults plus env vars are used when empty)")
 	flag.StringVar(&backupPath, "backup", "", "write a consistent snapshot of the database at database.path to this path and exit (needs the same -c config as the server)")
+	flag.BoolVar(&rotateKey, "rotate-key", false, "add a new key to the key file, make it the current one, and exit; the old key stays, so nothing stops decrypting")
+	flag.BoolVar(&rekey, "rekey", false, "re-encrypt every stored secret with the current key and exit; run after -rotate-key to finish a rotation")
 	flag.BoolVar(&showVersion, "version", false, "print the version and exit")
 	flag.BoolVar(&runHealthcheck, "healthcheck", false, "probe the running server's /api/health and exit 0 when it answers 200")
 	flag.StringVar(&healthcheckURL, "healthcheck-url", "", "URL the -healthcheck probe requests (default: derived from server.listen)")
@@ -166,6 +170,18 @@ func main() {
 	)
 	if !knownLevel {
 		slog.Warn("unknown server.log_level, falling back to info", "value", cfg.Server.LogLevel)
+	}
+
+	// Rotate the key: a key file operation only, no database involved. The new
+	// key becomes current and the old one stays, so every stored value keeps
+	// decrypting; -rekey then moves them onto the new key, and only a key
+	// nothing is encrypted under is free to be removed from the file.
+	if rotateKey {
+		if _, err := store.RotateKeyFile(cfg.Crypto.KeyFile); err != nil {
+			fatal("failed to rotate the key", err)
+		}
+		slog.Info("run -rekey to move the stored secrets onto the new key")
+		return
 	}
 
 	// Backup mode: snapshot and leave. sqlite runs WAL, so copying the file of a
@@ -212,6 +228,21 @@ func main() {
 	// does not know.
 	if err := st.CheckAppVersion(context.Background(), config.Version); err != nil {
 		fatal("this build is too old for the database", err)
+	}
+
+	// Rekey mode: move every stored secret onto the current key and leave.
+	// It runs after the version guard, so a build too old for the database
+	// refuses before it rewrites anything in it.
+	if rekey {
+		rewritten, err := store.Rekey(st)
+		if err != nil {
+			fatal("failed to rekey the stored secrets", err)
+		}
+		if err := st.Close(); err != nil {
+			slog.Error("failed to close the database", "error", err)
+		}
+		slog.Info("rekey complete", "rewritten", rewritten)
+		return
 	}
 
 	// Import credentials from env vars on first run

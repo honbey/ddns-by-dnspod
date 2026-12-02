@@ -3,7 +3,6 @@ package store
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
@@ -97,11 +96,11 @@ func New(cfg *config.Config) (*Store, error) {
 		}
 	}
 
-	key, err := loadOrCreateKey(cfg.Crypto.KeyFile)
+	ring, err := loadOrCreateKeyRing(cfg.Crypto.KeyFile)
 	if err != nil {
 		return nil, err
 	}
-	enc, err := NewEncryptor(key)
+	enc, err := NewEncryptorFromRing(ring)
 	if err != nil {
 		return nil, err
 	}
@@ -249,62 +248,6 @@ func (s *Store) RecordIPSourceResult(id uint, probeErr error) error {
 		"last_error": reason,
 		"fail_count": gorm.Expr("fail_count + 1"),
 	}).Error
-}
-
-// loadOrCreateKey reads the encryption key: env var first, then the key file, else generate and persist one
-func loadOrCreateKey(keyFile string) ([]byte, error) {
-	if env := os.Getenv("DDNS_CRYPTO_KEY"); env != "" {
-		key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(env))
-		if err != nil {
-			return nil, fmt.Errorf("DDNS_CRYPTO_KEY must be base64 encoded: %w", err)
-		}
-		if len(key) != KeySize {
-			return nil, fmt.Errorf("DDNS_CRYPTO_KEY must decode to %d bytes, got %d", KeySize, len(key))
-		}
-		return key, nil
-	}
-
-	if keyFile == "" {
-		keyFile = "data/secret.key"
-	}
-
-	// Read it directly when the file already exists
-	if raw, err := os.ReadFile(keyFile); err == nil {
-		// A file copied or mounted into place can carry permissions no new key
-		// would be created with, which undoes the point of encrypting anything
-		// with it. It is tightened rather than refused, so a restored backup
-		// still starts.
-		if info, statErr := os.Stat(keyFile); statErr == nil && info.Mode().Perm()&0o077 != 0 {
-			if chmodErr := os.Chmod(keyFile, 0o600); chmodErr != nil {
-				slog.Warn("could not restrict the permissions of the key file", "path", keyFile, "error", chmodErr)
-			}
-		}
-
-		key, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-		if decErr != nil {
-			return nil, fmt.Errorf("key file %s is not valid base64: %w", keyFile, decErr)
-		}
-		if len(key) != KeySize {
-			return nil, fmt.Errorf("key file %s should hold %d bytes, got %d", keyFile, KeySize, len(key))
-		}
-		return key, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("read key file: %w", err)
-	}
-
-	// First run: generate a new key
-	if err := os.MkdirAll(filepath.Dir(keyFile), 0o755); err != nil {
-		return nil, fmt.Errorf("create key directory: %w", err)
-	}
-	key, err := GenerateKey()
-	if err != nil {
-		return nil, err
-	}
-	encoded := base64.StdEncoding.EncodeToString(key)
-	if err := os.WriteFile(keyFile, []byte(encoded+"\n"), 0o600); err != nil {
-		return nil, fmt.Errorf("write key file: %w", err)
-	}
-	return key, nil
 }
 
 // RecordPublicIPHistory appends a row when this host's public address for the

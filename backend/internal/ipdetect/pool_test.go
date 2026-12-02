@@ -35,7 +35,7 @@ func TestValidateSourceChecksURLAndPath(t *testing.T) {
 
 func TestFillDefaultsOnlyFillsTheEmptyFamily(t *testing.T) {
 	pool := PoolFromSources([]model.IPSource{
-		{URL: "https://db.example.com/ip", Family: model.IPFamilyV4, Status: true},
+		{URL: "https://db.example.com/ip", Family: model.IPFamilyV4, Enabled: true},
 	})
 	defaults := []DefaultSource{
 		{URL: "https://default-v4.example.com/ip", Family: "v4"},
@@ -60,9 +60,9 @@ func TestFillDefaultsOnlyFillsTheEmptyFamily(t *testing.T) {
 
 func TestPoolFromSourcesUsesEnabledRowsOnly(t *testing.T) {
 	sources := []model.IPSource{
-		{Name: "v4 plain", URL: "https://v4.example.com/ip", Family: model.IPFamilyV4, Status: true},
-		{Name: "v4 off", URL: "https://off.example.com/ip", Family: model.IPFamilyV4, Status: false},
-		{Name: "v6 json", URL: "https://v6.example.com/ip", Family: model.IPFamilyV6, Path: "data.ip", Status: true},
+		{Name: "v4 plain", URL: "https://v4.example.com/ip", Family: model.IPFamilyV4, Enabled: true},
+		{Name: "v4 off", URL: "https://off.example.com/ip", Family: model.IPFamilyV4, Enabled: false},
+		{Name: "v6 json", URL: "https://v6.example.com/ip", Family: model.IPFamilyV6, Path: "data.ip", Enabled: true},
 	}
 	got := PoolFromSources(sources)
 	if len(got.V4) != 1 || len(got.V6) != 1 {

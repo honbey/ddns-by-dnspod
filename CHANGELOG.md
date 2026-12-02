@@ -48,7 +48,10 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
 ### 变更（不兼容）
 
 - 任务 `sub_domain` 改为 `hosts` 数组；批量创建接口 `POST /api/ddns/tasks/batch` 移除，
-  一次创建的主机集合就是一条任务。旧数据库启动时自动把单个 `sub_domain` 迁到 `hosts`。
+  一次创建的主机集合就是一条任务。旧数据库不再自动迁移，升级时必须重建数据库。
+- `ddns_history.sub_domain`/`status` 改名为 `host`/`result`，`ip_pool.status` 改名为 `enabled`；
+  `GET /api/history` 的筛选参数 `status` 改为 `result`（只有 OK / FAIL）。带旧列的库启动时会
+  被拒绝，按重建处理。
 - 通知渠道只保存端点与鉴权（ntfy 另有 topic、priority），事件订阅、模板、tags、headers
   移到绑定与模板；旧渠道的模板/tags/headers 不迁移，任务与证书需重新绑定后才会发送通知。
 - 通知页从 `/notifications` 迁至 `/settings/notifications`，页内 tab（`#channels` / `#templates`）区分渠道与模板；`/settings/templates` 重定向到通知页的模板 tab。

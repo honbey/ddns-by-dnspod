@@ -98,12 +98,12 @@ type DDNSHistory struct {
 	ID          uint      `json:"id" gorm:"primarykey"`
 	TaskID      *uint     `json:"task_id" gorm:"index"`
 	Domain      string    `json:"domain" gorm:"size:128;not null"`
-	SubDomain   string    `json:"sub_domain" gorm:"size:128;not null"`
+	Host        string    `json:"host" gorm:"size:128;not null"`
 	RecordType  string    `json:"record_type" gorm:"size:16;not null"`
 	RecordID    *uint64   `json:"record_id"`
 	OldIP       string    `json:"old_ip" gorm:"size:64"`
 	NewIP       string    `json:"new_ip" gorm:"size:64"`
-	Status      string    `json:"status" gorm:"size:16;not null"`
+	Result      string    `json:"result" gorm:"size:16;not null"`
 	Message     string    `json:"message" gorm:"size:1024"`
 	DurationSec *int64    `json:"duration_sec"`
 	CreatedAt   time.Time `json:"created_at" gorm:"index"`
@@ -177,14 +177,14 @@ func (NotifyChannel) TableName() string { return "notify_channels" }
 
 // IPSource is one public address detection source. Path is an optional dotted
 // JSON path; empty means the response body is the address itself. Only sources
-// with Status set are probed.
+// with Enabled set are probed.
 type IPSource struct {
 	ID      uint   `json:"id" gorm:"primarykey"`
 	Name    string `json:"name" gorm:"size:64;not null"`
 	URL     string `json:"url" gorm:"size:512;not null"`
 	Family  string `json:"family" gorm:"size:8;not null;index"`
 	Path    string `json:"path" gorm:"size:255"`
-	Status  bool   `json:"status" gorm:"default:true"`
+	Enabled bool   `json:"enabled" gorm:"default:true"`
 	Comment string `json:"comment" gorm:"size:255"`
 	// Position is the walk order within a family; the row with the lowest
 	// value is asked first. It is explicit rather than the creation order so a

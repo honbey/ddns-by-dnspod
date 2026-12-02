@@ -58,13 +58,13 @@ export function SettingsIPPool() {
         family: source.family,
         path: source.path ?? '',
         comment: source.comment ?? '',
-        status: !source.status,
+        enabled: !source.enabled,
         // Written back unchanged: only the flag is being changed.
         timeout_sec: source.timeout_sec,
       }),
     onSuccess: async (_updated, source) => {
       await invalidate()
-      toast.success(t(source.status ? 'ipPool.switchedOff' : 'ipPool.switchedOn'))
+      toast.success(t(source.enabled ? 'ipPool.switchedOff' : 'ipPool.switchedOn'))
     },
     onError: (error) => handleServerError(error, t('ipPool.saveFailed')),
   })

@@ -22,7 +22,7 @@ type ipSourceInput struct {
 	URL        string `json:"url"`
 	Family     string `json:"family"`
 	Path       string `json:"path"`
-	Status     *bool  `json:"status"`
+	Enabled    *bool  `json:"enabled"`
 	Comment    string `json:"comment"`
 	TimeoutSec int    `json:"timeout_sec"`
 }
@@ -46,11 +46,11 @@ func validateIPSource(input ipSourceInput) (model.IPSource, error) {
 		Family:     strings.ToLower(strings.TrimSpace(input.Family)),
 		Path:       strings.TrimSpace(input.Path),
 		Comment:    strings.TrimSpace(input.Comment),
-		Status:     true,
+		Enabled:    true,
 		TimeoutSec: input.TimeoutSec,
 	}
-	if input.Status != nil {
-		row.Status = *input.Status
+	if input.Enabled != nil {
+		row.Enabled = *input.Enabled
 	}
 	if row.Name == "" {
 		return model.IPSource{}, fmt.Errorf("name is required")
@@ -147,15 +147,15 @@ func (s *Server) updateIPSource(c *gin.Context) {
 		serverError(c, err)
 		return
 	}
-	if input.Status == nil {
-		row.Status = existing.Status
+	if input.Enabled == nil {
+		row.Enabled = existing.Enabled
 	}
 
 	// Disabling a source, or moving it to the other family, takes it out of
 	// the pool its family draws on. Refuse when enabled tasks of the matching
 	// record type would be left without one - unless the defaults file already
 	// covers that family, which is what makes an emptied table a safe state.
-	if existing.Status && (!row.Status || row.Family != existing.Family) &&
+	if existing.Enabled && (!row.Enabled || row.Family != existing.Family) &&
 		!s.defaultCovers(existing.Family) {
 		msg, err := sourceRemovalGuard(s.store.DB(), existing.Family, id)
 		if err != nil {
@@ -169,7 +169,7 @@ func (s *Server) updateIPSource(c *gin.Context) {
 	}
 	// Switching the last enabled source off leaves the pool empty, which is the
 	// state the delete refuses to reach; the same rule applies here.
-	if existing.Status && !row.Status && !s.defaultCovers(existing.Family) {
+	if existing.Enabled && !row.Enabled && !s.defaultCovers(existing.Family) {
 		enabled, err := enabledSourceCount(s.store.DB(), id)
 		if err != nil {
 			serverError(c, err)
@@ -186,7 +186,7 @@ func (s *Server) updateIPSource(c *gin.Context) {
 		"url":         row.URL,
 		"family":      row.Family,
 		"path":        row.Path,
-		"status":      row.Status,
+		"enabled":     row.Enabled,
 		"comment":     row.Comment,
 		"timeout_sec": row.TimeoutSec,
 	})
@@ -214,7 +214,7 @@ func (s *Server) updateIPSource(c *gin.Context) {
 // the row being changed.
 func enabledSourceCount(db *gorm.DB, except uint) (int, error) {
 	var count int64
-	if err := db.Model(&model.IPSource{}).Where("status = ? AND id <> ?", true, except).
+	if err := db.Model(&model.IPSource{}).Where("enabled = ? AND id <> ?", true, except).
 		Count(&count).Error; err != nil {
 		return 0, fmt.Errorf("count the enabled IP sources: %w", err)
 	}
@@ -225,7 +225,7 @@ func enabledSourceCount(db *gorm.DB, except uint) (int, error) {
 // one out when it is the row being changed.
 func enabledSourceFamilyCount(db *gorm.DB, family string, except uint) (int, error) {
 	var count int64
-	if err := db.Model(&model.IPSource{}).Where("family = ? AND status = ? AND id <> ?", family, true, except).
+	if err := db.Model(&model.IPSource{}).Where("family = ? AND enabled = ? AND id <> ?", family, true, except).
 		Count(&count).Error; err != nil {
 		return 0, fmt.Errorf("count the enabled IP sources: %w", err)
 	}
@@ -280,7 +280,7 @@ func (s *Server) deleteIPSource(c *gin.Context) {
 	if !s.defaultCovers(existing.Family) {
 		// An enabled row takes its family's last source with it; a disabled
 		// one only matters for the "something is still enabled" floor below.
-		if existing.Status {
+		if existing.Enabled {
 			msg, err := sourceRemovalGuard(s.store.DB(), existing.Family, id)
 			if err != nil {
 				serverError(c, err)

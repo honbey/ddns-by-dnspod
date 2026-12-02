@@ -156,13 +156,13 @@ function useIPSourceColumns(actions: IPSourceRowActions, order: IPSource[]): Col
         meta: { className: 'w-44' },
       },
       {
-        id: 'status',
-        accessorFn: (source) => (source.status ? 'on' : 'off'),
+        id: 'enabled',
+        accessorFn: (source) => (source.enabled ? 'on' : 'off'),
         filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
         header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.status')} />,
         cell: ({ row }) => (
           <RowSwitch
-            checked={row.original.status}
+            checked={row.original.enabled}
             onToggle={() => actions.onToggle(row.original)}
             label={t('ipPool.statusLabel')}
           />
@@ -302,7 +302,7 @@ export function IPSourceTable({ data, loading, actions, onBulkDelete }: IPSource
             ],
           },
           {
-            columnId: 'status',
+            columnId: 'enabled',
             title: t('ui.status'),
             options: [
               { label: t('status.enabled'), value: 'on' },

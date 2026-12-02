@@ -1,6 +1,6 @@
 import { type ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, CirclePause, TriangleAlert } from 'lucide-react'
+import { ArrowRight, TriangleAlert } from 'lucide-react'
 import { type HistoryEntry } from '@/lib/types'
 import { formatDuration, formatTime, statusVariant } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
@@ -9,7 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 
 /** The host a change belongs to; an apex has no subdomain to show. */
 export function hostOf(entry: HistoryEntry): string {
-  return entry.sub_domain ? `${entry.sub_domain}.${entry.domain}` : entry.domain
+  return entry.host ? `${entry.host}.${entry.domain}` : entry.domain
 }
 
 /** The pair as text, so a message that just repeats it can be spotted and dropped. */
@@ -54,14 +54,14 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
         // nothing to say, and an empty column is all padding.
         const message = entry.message?.trim()
         const detail =
-          !message || message === changeOf(entry) || entry.status === 'OK' ? null : message
+          !message || message === changeOf(entry) || entry.result === 'OK' ? null : message
         return (
           <div className='min-w-0'>
             <div className='flex items-center gap-1.5'>
               <span className='truncate font-medium' title={hostOf(entry)}>
                 {hostOf(entry)}
               </span>
-              {detail && entry.status === 'FAIL' ? (
+              {detail && entry.result === 'FAIL' ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     {/* A button, because the icon on its own cannot be focused:
@@ -78,23 +78,6 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
                     </button>
                   </TooltipTrigger>
                   <TooltipContent className='max-w-md break-words'>{detail}</TooltipContent>
-                </Tooltip>
-              ) : null}
-              {detail && entry.status === 'SKIP' ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type='button'
-                      className='shrink-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none'
-                    >
-                      <CirclePause aria-hidden='true' className='text-muted-foreground size-3.5' />
-                      <span className='sr-only'>
-                        {t('ui.whySkipped')}
-                        {detail}
-                      </span>
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{detail}</TooltipContent>
                 </Tooltip>
               ) : null}
             </div>
@@ -148,14 +131,14 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
       enableSorting: false,
     },
     {
-      id: 'status',
-      accessorFn: (entry) => entry.status,
+      id: 'result',
+      accessorFn: (entry) => entry.result,
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('history.resultColumn')} />
       ),
       cell: ({ row }) => (
-        <Badge variant={statusVariant(row.original.status)}>{row.original.status}</Badge>
+        <Badge variant={statusVariant(row.original.result)}>{row.original.result}</Badge>
       ),
       meta: { className: 'w-24' },
     },

@@ -91,7 +91,6 @@ export const en: typeof zh = {
     duration: 'for {duration}',
     availableLines: 'Available lines: {lines}.',
     whyFailed: 'Why it failed: ',
-    whySkipped: 'Why it was skipped: ',
     none: 'none',
     more: 'More',
     sidebar: 'Sidebar',

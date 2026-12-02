@@ -614,12 +614,12 @@ func (e *Executor) writeHistory(task *model.DDNSTask, r *Result) {
 	entry := model.DDNSHistory{
 		TaskID:      &task.ID,
 		Domain:      r.Domain,
-		SubDomain:   r.SubDomain,
+		Host:        r.SubDomain,
 		RecordType:  r.RecordType,
 		RecordID:    r.RecordID,
 		OldIP:       r.OldIP,
 		NewIP:       r.NewIP,
-		Status:      r.Status,
+		Result:      r.Status,
 		Message:     r.Message,
 		DurationSec: r.DurationSec,
 	}

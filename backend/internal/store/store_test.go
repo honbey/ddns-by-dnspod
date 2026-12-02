@@ -413,9 +413,9 @@ func TestDeleteHistoryBeforeKeepsTheYoungRows(t *testing.T) {
 	old := time.Now().AddDate(0, 0, -100)
 	recent := time.Now().Add(-time.Hour)
 	rows := []model.DDNSHistory{
-		{Domain: "example.com", SubDomain: "a", RecordType: "A", Status: "OK", CreatedAt: old},
-		{Domain: "example.com", SubDomain: "b", RecordType: "A", Status: "OK", CreatedAt: old.Add(-time.Hour)},
-		{Domain: "example.com", SubDomain: "c", RecordType: "A", Status: "OK", CreatedAt: recent},
+		{Domain: "example.com", Host: "a", RecordType: "A", Result: "OK", CreatedAt: old},
+		{Domain: "example.com", Host: "b", RecordType: "A", Result: "OK", CreatedAt: old.Add(-time.Hour)},
+		{Domain: "example.com", Host: "c", RecordType: "A", Result: "OK", CreatedAt: recent},
 	}
 	for i := range rows {
 		if err := st.DB().Create(&rows[i]).Error; err != nil {
@@ -435,8 +435,8 @@ func TestDeleteHistoryBeforeKeepsTheYoungRows(t *testing.T) {
 	if err := st.DB().Find(&left).Error; err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if len(left) != 1 || left[0].SubDomain != "c" {
-		t.Fatalf("left = %+v, want only the young row", left)
+	if len(left) != 1 || left[0].Host != "c" || left[0].Result != "OK" {
+		t.Fatalf("left = %+v, want only the young OK row", left)
 	}
 }
 

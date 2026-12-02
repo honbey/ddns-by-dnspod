@@ -579,9 +579,9 @@ paths:
         - name: domain
           in: query
           schema: { type: string }
-        - name: status
+        - name: result
           in: query
-          schema: { type: string }
+          schema: { type: string, enum: [OK, FAIL] }
       responses:
         "200":
           description: ok
@@ -1493,17 +1493,17 @@ components:
 
     HistoryEntry:
       type: object
-      required: [id, domain, sub_domain, record_type, old_ip, new_ip, status, message, created_at]
+      required: [id, domain, host, record_type, old_ip, new_ip, result, message, created_at]
       properties:
         id: { type: integer }
         task_id: { type: integer, nullable: true }
         domain: { type: string }
-        sub_domain: { type: string }
+        host: { type: string }
         record_type: { type: string }
         record_id: { type: integer, nullable: true }
         old_ip: { type: string }
         new_ip: { type: string }
-        status: { type: string }
+        result: { type: string, enum: [OK, FAIL] }
         message: { type: string }
         duration_sec: { type: integer, nullable: true }
         created_at: { type: string }
@@ -1739,7 +1739,7 @@ components:
 
     IPSource:
       type: object
-      required: [id, name, url, family, path, status, comment, position, timeout_sec, last_success_at, last_error, fail_count, created_at, updated_at]
+      required: [id, name, url, family, path, enabled, comment, position, timeout_sec, last_success_at, last_error, fail_count, created_at, updated_at]
       properties:
         id: { type: integer }
         name: { type: string, description: Display name of the source. }
@@ -1748,7 +1748,7 @@ components:
         path:
           type: string
           description: Dotted JSON path to the address (e.g. `data.ip`); empty means the response body is the address itself.
-        status: { type: boolean, default: true, description: Only enabled sources are probed. }
+        enabled: { type: boolean, default: true, description: Only enabled sources are probed. }
         comment: { type: string }
         position: { type: integer, description: Walk order within the family; lower is asked first. }
         timeout_sec: { type: integer, description: Per-source timeout; 0 uses ipdetect.timeout. Only a value below the global timeout takes effect - a larger one is ignored. }
@@ -1765,7 +1765,7 @@ components:
         url: { type: string }
         family: { type: string, enum: [v4, v6] }
         path: { type: string }
-        status: { type: boolean }
+        enabled: { type: boolean }
         comment: { type: string }
         timeout_sec:
           type: integer

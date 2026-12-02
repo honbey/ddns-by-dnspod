@@ -547,3 +547,26 @@ func TestImportIPHistoryRefusesUnusableInput(t *testing.T) {
 		t.Fatalf("no usable row -> %d, want 400 (%s)", rec.Code, rec.Body.String())
 	}
 }
+
+// The list filter follows the renamed result field. A caller asking for FAIL
+// must not get the OK row back because the old query parameter was ignored.
+func TestListHistoryFiltersByResult(t *testing.T) {
+	srv, cfg := newTestServer(t)
+	for _, result := range []string{"OK", "FAIL"} {
+		row := model.DDNSHistory{
+			Domain: "example.com", Host: "home", RecordType: "A", Result: result,
+		}
+		if err := srv.store.DB().Create(&row).Error; err != nil {
+			t.Fatalf("seed %s: %v", result, err)
+		}
+	}
+
+	rec := do(t, srv, cfg, http.MethodGet, "/api/history?result=FAIL", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	items := decodeList[model.DDNSHistory](t, rec.Body.Bytes())
+	if len(items) != 1 || items[0].Result != "FAIL" || items[0].Host != "home" {
+		t.Fatalf("items = %+v, want the single FAIL row for home", items)
+	}
+}

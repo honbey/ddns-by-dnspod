@@ -39,7 +39,7 @@ function sourceSchema(t: TFunction) {
     url: z.string().trim().url(t('ipPool.urlInvalid')),
     family: z.enum(['v4', 'v6']),
     path: z.string().trim(),
-    status: z.boolean(),
+    enabled: z.boolean(),
     comment: z.string().trim(),
     // Kept as text in the form: a number input still hands the form a string,
     // and coercing it here would change the resolver's input type.
@@ -59,7 +59,7 @@ const EMPTY: FormValues = {
   url: '',
   family: 'v4',
   path: '',
-  status: true,
+  enabled: true,
   comment: '',
   timeout_sec: '',
 }
@@ -94,7 +94,7 @@ export function IPSourceDialog({
             url: source.url,
             family: source.family as FormValues['family'],
             path: source.path ?? '',
-            status: source.status,
+            enabled: source.enabled,
             comment: source.comment ?? '',
             timeout_sec: source.timeout_sec ? String(source.timeout_sec) : '',
           }
@@ -219,7 +219,7 @@ export function IPSourceDialog({
 
               <FormField
                 control={form.control}
-                name='status'
+                name='enabled'
                 render={({ field }) => (
                   <FormItem className='flex items-center justify-between rounded-md border p-3'>
                     <div>

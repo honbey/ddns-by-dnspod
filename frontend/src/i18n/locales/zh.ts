@@ -86,7 +86,6 @@ export const zh = {
     duration: '已持续 {duration}',
     availableLines: '可用线路：{lines}。',
     whyFailed: '失败原因：',
-    whySkipped: '跳过原因：',
     none: '无',
     more: '更多',
     sidebar: '侧边栏',

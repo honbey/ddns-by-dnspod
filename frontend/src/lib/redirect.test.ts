@@ -45,7 +45,7 @@ describe('safeReturnPath', () => {
 describe('returnPathOf', () => {
   it('keeps a path that is not the sign-in page', () => {
     expect(returnPathOf('/accounts')).toBe('/accounts')
-    expect(returnPathOf('/history?page=2&status=FAIL')).toBe('/history?page=2&status=FAIL')
+    expect(returnPathOf('/history?page=2&result=FAIL')).toBe('/history?page=2&result=FAIL')
   })
 
   it('unwraps sign-in redirects, however deep', () => {

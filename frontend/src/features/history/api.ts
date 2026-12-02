@@ -17,7 +17,7 @@ export interface HistoryQuery {
   page_size?: number
   task_id?: number
   domain?: string
-  status?: string
+  result?: 'OK' | 'FAIL'
 }
 
 export function listHistory(query: HistoryQuery = {}): Promise<PagedHistoryEntry> {

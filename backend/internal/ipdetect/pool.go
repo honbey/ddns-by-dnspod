@@ -44,7 +44,7 @@ func cloneEndpoints(in []Endpoint) []Endpoint {
 func PoolFromSources(sources []model.IPSource) Pool {
 	var p Pool
 	for _, s := range sources {
-		if !s.Status {
+		if !s.Enabled {
 			continue
 		}
 		ep := Endpoint{

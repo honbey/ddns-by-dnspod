@@ -23,7 +23,7 @@ import (
 // matches the contract's PageSize parameter.
 const historyPageSize = 20
 
-// listHistory returns the change history, filterable by task, domain and status, with pagination
+// listHistory returns the change history, filterable by task, domain and result, with pagination
 func (s *Server) listHistory(c *gin.Context) {
 	params := parsePageParamsWith(c, historyPageSize)
 
@@ -41,8 +41,8 @@ func (s *Server) listHistory(c *gin.Context) {
 	if v := c.Query("domain"); v != "" {
 		q = q.Where("domain = ?", v)
 	}
-	if v := c.Query("status"); v != "" {
-		q = q.Where("status = ?", v)
+	if v := c.Query("result"); v != "" {
+		q = q.Where("result = ?", v)
 	}
 
 	var total int64

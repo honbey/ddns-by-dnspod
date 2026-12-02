@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -126,5 +127,30 @@ func TestMigrateFutureStep(t *testing.T) {
 	}
 	if len(rows) != 2 || rows[0] != "0001_baseline" || rows[1] != "0002_future_step_probe" {
 		t.Fatalf("the migration table holds %v, want the baseline then the new step", rows)
+	}
+}
+
+// Renamed columns are not migrated: AutoMigrate would add the new ones beside
+// the old and leave a silently empty history. Startup must say to rebuild.
+func TestMigrateRefusesLegacyColumns(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "legacy.db")
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := raw.Exec(`CREATE TABLE ddns_history (id integer primary key, domain text, sub_domain text, status text, created_at datetime, updated_at datetime)`); err != nil {
+		t.Fatalf("seed the old table: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	_, err = New(&config.Config{
+		Database: config.DatabaseConfig{Path: dbPath},
+		Crypto:   config.CryptoConfig{KeyFile: filepath.Join(dir, "secret.key")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "legacy columns") {
+		t.Fatalf("New error = %v, want the rebuild hint for legacy columns", err)
 	}
 }

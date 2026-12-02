@@ -426,7 +426,7 @@ try {
 
   const insertHistory = db.prepare(
     `INSERT INTO ddns_history
-      (task_id,domain,sub_domain,record_type,record_id,old_ip,new_ip,status,message,duration_sec,created_at)
+      (task_id,domain,host,record_type,record_id,old_ip,new_ip,result,message,duration_sec,created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?)`
   )
   for (const h of history) {

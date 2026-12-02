@@ -165,6 +165,16 @@ func New(cfg *config.Config) (*Store, error) {
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
 
+	// AutoMigrate adds columns but never renames them. A database written by a
+	// build with the old field names would keep its data under columns this
+	// build no longer reads, and look silently empty. Refuse it instead: the
+	// data is disposable and a rebuild is the supported path.
+	if db.Migrator().HasColumn(&model.DDNSHistory{}, "sub_domain") ||
+		db.Migrator().HasColumn(&model.DDNSHistory{}, "status") ||
+		db.Migrator().HasColumn(&model.IPSource{}, "status") {
+		return nil, fmt.Errorf("database has legacy columns from before the 3.0 baseline; recreate it (data is disposable)")
+	}
+
 	s := &Store{db: db, enc: enc, stopCleanup: make(chan struct{})}
 	s.keepHistory(cfg.History.RetentionDays)
 	return s, nil

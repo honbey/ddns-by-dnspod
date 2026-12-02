@@ -53,7 +53,7 @@ export function RecentChanges({ entries, loading }: RecentChangesProps) {
         ) : (
           <ul className='max-h-88 space-y-4 overflow-y-auto pe-1'>
             {entries.map((entry) => {
-              const host = entry.sub_domain ? `${entry.sub_domain}.${entry.domain}` : entry.domain
+              const host = entry.host ? `${entry.host}.${entry.domain}` : entry.domain
               return (
                 <li key={entry.id} className='flex items-center gap-3'>
                   <Avatar className='size-9'>
@@ -75,7 +75,7 @@ export function RecentChanges({ entries, loading }: RecentChangesProps) {
                     <p className='truncate font-mono text-xs' title={entry.new_ip || undefined}>
                       {entry.new_ip || '-'}
                     </p>
-                    <Badge variant={statusVariant(entry.status)}>{entry.status}</Badge>
+                    <Badge variant={statusVariant(entry.result)}>{entry.result}</Badge>
                   </div>
                 </li>
               )

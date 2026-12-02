@@ -1048,12 +1048,13 @@ export interface components {
             id: number;
             task_id?: number | null;
             domain: string;
-            sub_domain: string;
+            host: string;
             record_type: string;
             record_id?: number | null;
             old_ip: string;
             new_ip: string;
-            status: string;
+            /** @enum {string} */
+            result: "OK" | "FAIL";
             message: string;
             duration_sec?: number | null;
             created_at: string;
@@ -1272,7 +1273,7 @@ export interface components {
              * @description Only enabled sources are probed.
              * @default true
              */
-            status: boolean;
+            enabled: boolean;
             comment: string;
             /** @description Walk order within the family; lower is asked first. */
             position: number;
@@ -1298,7 +1299,7 @@ export interface components {
             /** @enum {string} */
             family: "v4" | "v6";
             path?: string;
-            status?: boolean;
+            enabled?: boolean;
             comment?: string;
             /** @description Per-source timeout; 0 uses ipdetect.timeout. Only a value below the global timeout takes effect - a larger one is ignored. */
             timeout_sec?: number;
@@ -2431,7 +2432,7 @@ export interface operations {
                 page_size?: components["parameters"]["PageSize"];
                 task_id?: number;
                 domain?: string;
-                status?: string;
+                result?: "OK" | "FAIL";
             };
             header?: never;
             path?: never;

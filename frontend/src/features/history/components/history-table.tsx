@@ -67,7 +67,7 @@ export function HistoryTable({ data, total, loading, domainOptions }: HistoryTab
     globalFilterFn: (row, _columnId, filterValue) => {
       const needle = String(filterValue).toLowerCase()
       const entry = row.original
-      return [entry.domain, entry.sub_domain, entry.old_ip, entry.new_ip, entry.message]
+      return [entry.domain, entry.host, entry.old_ip, entry.new_ip, entry.message]
         .join(' ')
         .toLowerCase()
         .includes(needle)
@@ -92,7 +92,7 @@ export function HistoryTable({ data, total, loading, domainOptions }: HistoryTab
             options: domainOptions,
           },
           {
-            columnId: 'status',
+            columnId: 'result',
             title: t('history.resultColumn'),
             options: STATUS_OPTIONS,
           },

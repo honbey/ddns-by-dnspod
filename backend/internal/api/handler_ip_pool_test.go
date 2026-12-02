@@ -68,7 +68,7 @@ func TestCreateIPSourceAppliesWithoutRestart(t *testing.T) {
 		t.Fatalf("want 201, got %d (%s)", rec.Code, rec.Body.String())
 	}
 	got := decodeIPSource(t, rec.Body.Bytes())
-	if got.ID == 0 || got.Name != "v4 plain" || got.Path != "data.ip" || !got.Status {
+	if got.ID == 0 || got.Name != "v4 plain" || got.Path != "data.ip" || !got.Enabled {
 		t.Fatalf("created source = %+v", got)
 	}
 	sourceID := got.ID
@@ -101,7 +101,7 @@ func TestDisabledSourceIsNotWalked(t *testing.T) {
 	decodeIPSource(t, rec.Body.Bytes())
 
 	rec = do(t, srv, cfg, http.MethodPut, "/api/settings/ip-pool/"+itoa(id), map[string]any{
-		"name": "v4", "url": "https://v4.example.com/ip", "family": "v4", "status": false,
+		"name": "v4", "url": "https://v4.example.com/ip", "family": "v4", "enabled": false,
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
@@ -112,7 +112,7 @@ func TestDisabledSourceIsNotWalked(t *testing.T) {
 
 	// Switching off the last enabled one is refused, like deleting it.
 	rec = do(t, srv, cfg, http.MethodPut, "/api/settings/ip-pool/"+itoa(id+1), map[string]any{
-		"name": "v6", "url": "https://v6.example.com/ip", "family": "v6", "status": false,
+		"name": "v6", "url": "https://v6.example.com/ip", "family": "v6", "enabled": false,
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("want 400, got %d (%s)", rec.Code, rec.Body.String())
@@ -192,7 +192,7 @@ func TestIPSourceGuardKeepsTheFamilyAnEnabledTaskNeeds(t *testing.T) {
 	})
 
 	rec := do(t, srv, cfg, http.MethodPut, "/api/settings/ip-pool/"+itoa(v4.ID), map[string]any{
-		"name": "v4", "url": "https://v4.example.com/ip", "family": "v4", "status": false,
+		"name": "v4", "url": "https://v4.example.com/ip", "family": "v4", "enabled": false,
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("disabling the last v4 source: want 400, got %d (%s)", rec.Code, rec.Body.String())

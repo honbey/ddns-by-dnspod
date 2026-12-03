@@ -438,7 +438,7 @@ export function CertificateDialog({
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {t('common.confirm')}
+                {t('certificates.add')}
               </Button>
             </SheetFooter>
           </form>

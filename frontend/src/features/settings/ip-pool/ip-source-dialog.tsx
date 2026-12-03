@@ -252,7 +252,7 @@ export function IPSourceDialog({
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {t('common.confirm')}
+                {source ? t('common.save') : t('ipPool.add')}
               </Button>
             </SheetFooter>
           </form>

@@ -425,7 +425,7 @@ export function ChannelDialog({
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {t('common.confirm')}
+                {channel ? t('common.save') : t('notifications.add')}
               </Button>
             </SheetFooter>
           </form>

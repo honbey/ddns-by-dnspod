@@ -207,7 +207,7 @@ export function RecordDialog({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className='w-full gap-0 p-0 sm:max-w-lg'>
+      <SheetContent className='w-full gap-0 p-0 sm:max-w-xl'>
         <SheetHeader className='pe-10'>
           <SheetTitle>{record ? t('records.editTitle') : t('records.addRecord')}</SheetTitle>
           <SheetDescription>{t('records.dialogHint')}</SheetDescription>
@@ -499,7 +499,7 @@ export function RecordDialog({
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {t('common.confirm')}
+                {record ? t('common.save') : t('records.addRecord')}
               </Button>
             </SheetFooter>
           </form>
@@ -554,7 +554,7 @@ export function BatchDialog({ open, onOpenChange, saving, onSubmit }: BatchDialo
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className='w-full gap-0 p-0 sm:max-w-lg'>
+      <SheetContent className='w-full gap-0 p-0 sm:max-w-xl'>
         <SheetHeader className='pe-10'>
           <SheetTitle>{t('records.addToDdns')}</SheetTitle>
           <SheetDescription>
@@ -564,7 +564,7 @@ export function BatchDialog({ open, onOpenChange, saving, onSubmit }: BatchDialo
           </SheetDescription>
         </SheetHeader>
 
-        <div className='flex-1 space-y-6 overflow-y-auto p-4'>
+        <div className='min-h-0 flex-1 space-y-6 overflow-y-auto p-4'>
           <div className='space-y-2'>
             <label htmlFor='batch-hosts' className='text-sm font-medium'>
               {t('records.hostsLabel')}
@@ -639,7 +639,7 @@ export function BatchDialog({ open, onOpenChange, saving, onSubmit }: BatchDialo
             }
           >
             {saving && <Loader2 className='animate-spin' />}
-            {t('common.confirm')}
+            {t('records.addToDdns')}
           </Button>
         </SheetFooter>
       </SheetContent>

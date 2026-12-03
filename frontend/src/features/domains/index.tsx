@@ -210,15 +210,15 @@ function ImportDialog({ domain, defaultAccountId, onClose, onDone }: ImportDialo
         if (!open) onClose()
       }}
     >
-      <SheetContent className='w-full gap-0 p-0 sm:max-w-lg'>
-        <SheetHeader className='border-b pe-10'>
+      <SheetContent className='w-full gap-0 p-0 sm:max-w-xl'>
+        <SheetHeader className='pe-10'>
           <SheetTitle>{t('domains.importFromGroup')}</SheetTitle>
           <SheetDescription>
             {t('domains.importDescription', { domain: domain?.name ?? '' })}
           </SheetDescription>
         </SheetHeader>
 
-        <div className='flex-1 space-y-6 overflow-y-auto p-4'>
+        <div className='min-h-0 flex-1 space-y-6 overflow-y-auto p-4'>
           <Field
             label={t('ui.account')}
             hint={t('domains.importAccountHint')}

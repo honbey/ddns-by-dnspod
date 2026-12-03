@@ -177,7 +177,7 @@ export function TemplateDialog({
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {t('common.confirm')}
+                {template ? t('common.save') : t('templates.add')}
               </Button>
             </SheetFooter>
           </form>

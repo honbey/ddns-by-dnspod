@@ -8,10 +8,11 @@ import (
 	"testing"
 )
 
-// Templates reach ntfy as a Title header and the plain-text body, so the two
-// paths worth pinning are: the variables actually render, and a title cannot
-// smuggle a second header in through a line break.
-func TestSendNtfyTemplates(t *testing.T) {
+// The binding supplies a title, a rendered body and tags; the transport turns
+// them into headers and a body. What is worth pinning here is that the extras
+// win, a title cannot smuggle a second header through a line break, and the
+// reserved headers stay under the sender's control.
+func TestSendNtfyBindingExtras(t *testing.T) {
 	var got http.Header
 	var body string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,13 +34,13 @@ func TestSendNtfyTemplates(t *testing.T) {
 		NewIP:     "1.2.3.4",
 	}
 
-	cfg := NtfyConfig{
-		Server:        srv.URL,
-		Topic:         "ddns",
-		TitleTemplate: "{{.SubDomain}}.{{.Domain}} {{.Status}}",
-		BodyTemplate:  "{{.SubDomain}} is now {{.NewIP}}",
+	cfg := NtfyConfig{Server: srv.URL, Topic: "ddns"}
+	extra := Extras{
+		Title: "home.example.com OK",
+		Body:  "home is now 1.2.3.4",
+		Tags:  "house,ddns",
 	}
-	if err := s.SendNtfy(cfg, msg); err != nil {
+	if err := s.SendNtfy(cfg, msg, extra); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 	if got.Get("Title") != "home.example.com OK" {
@@ -48,36 +49,38 @@ func TestSendNtfyTemplates(t *testing.T) {
 	if body != "home is now 1.2.3.4" {
 		t.Fatalf("body = %q", body)
 	}
+	if got.Get("Tags") != "house,ddns" {
+		t.Fatalf("tags = %q", got.Get("Tags"))
+	}
 
-	// An empty template keeps the built-in wording instead of rendering nothing.
-	builtin := NtfyConfig{Server: srv.URL, Topic: "ddns"}
-	if err := s.SendNtfy(builtin, msg); err != nil {
+	// Empty extras keep the message's own wording instead of rendering nothing.
+	if err := s.SendNtfy(cfg, msg, Extras{}); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 	if got.Get("Title") != "built-in" || body != "built-in body" {
-		t.Fatalf("empty template should keep defaults, title = %q body = %q", got.Get("Title"), body)
+		t.Fatalf("empty extras should keep defaults, title = %q body = %q", got.Get("Title"), body)
 	}
 
-	cfg.TitleTemplate = "{{.Domain}}\r\nX-Injected: yes"
-	if err := s.SendNtfy(cfg, msg); err != nil {
+	extra.Title = "example.com\r\nX-Injected: yes"
+	if err := s.SendNtfy(cfg, msg, extra); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 	if got.Get("X-Injected") != "" {
-		t.Fatalf("title template smuggled a header: %v", got)
+		t.Fatalf("title smuggled a header: %v", got)
 	}
 	if strings.ContainsAny(got.Get("Title"), "\r\n") {
 		t.Fatalf("title kept a line break: %q", got.Get("Title"))
 	}
 
-	// Custom headers go out, but the reserved ones stay under the channel's own
+	// Custom headers go out, but the reserved ones stay under the sender's
 	// fields, and a line break in a value cannot split the request.
 	cfg.Priority = 3
-	cfg.Headers = map[string]string{
+	extra.Headers = map[string]string{
 		"X-Trace":  "abc",
 		"Priority": "5\r\nX-Smuggled: 1",
 		"priority": "5",
 	}
-	if err := s.SendNtfy(cfg, msg); err != nil {
+	if err := s.SendNtfy(cfg, msg, extra); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 	if got.Get("X-Trace") != "abc" {

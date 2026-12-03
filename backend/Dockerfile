@@ -1,7 +1,7 @@
 # BuildKit cache mounts work in `docker build` and compose v2. No `# syntax`
 # directive: the built-in frontend understands `RUN --mount`.
 
-FROM node:24-slim AS frontend
+FROM node:26-slim AS frontend
 ARG NPM_REGISTRY=https://registry.npmjs.org
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -10,8 +10,10 @@ RUN NPM_CONFIG_REPLACE_REGISTRY_HOST=always npm ci --no-audit --no-fund --regist
 COPY frontend/ ./
 # prebuild regenerates the SPA types from the contract at this relative path.
 COPY backend/openapi.yml /src/backend/openapi.yml
-# BUILD_OUT_DIR aims postbuild at the directory vite just wrote.
-RUN BUILD_OUT_DIR=dist npm run build -- --outDir dist --emptyOutDir
+# BUILD_OUT_DIR aims clean-dist and postbuild at the directory vite writes.
+# No --emptyOutDir: that flag would override vite.config.ts and delete the
+# .gitkeep that clean-dist keeps for the Go embed directory.
+RUN BUILD_OUT_DIR=dist npm run build -- --outDir dist
 
 # Keep in step with the `go` directive in backend/go.mod.
 ARG GOPROXY=https://goproxy.cn,direct
@@ -41,6 +43,9 @@ FROM scratch
 COPY --from=backend /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=backend /out/rootfs/ /
 COPY --from=backend /out/ddns-server /usr/local/bin/ddns-server
+# The fallback pool, at the path ipdetect.defaults_file defaults to. Mount a
+# file over it (or set DDNS_IPDETECT_DEFAULTS_FILE) to use another list.
+COPY ip-pool-defaults.yml /ip-pool-defaults.yml
 
 WORKDIR /
 VOLUME ["/data", "/certs"]

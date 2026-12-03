@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -10,8 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robfig/cron/v3"
 	"github.com/spf13/viper"
 
+	"ddns-by-dnspod/internal/ipdetect"
+	"ddns-by-dnspod/internal/model"
 	"ddns-by-dnspod/internal/netutil"
 )
 
@@ -50,7 +54,6 @@ type ServerConfig struct {
 	RejectBudgetPerMinute int `mapstructure:"reject_budget_per_minute"`
 }
 
-// DatabaseConfig holds database settings
 // MetricsConfig holds the Prometheus scrape switch.
 type MetricsConfig struct {
 	// Enabled serves /metrics. Off by default: the endpoint is unauthenticated
@@ -60,6 +63,7 @@ type MetricsConfig struct {
 	Enabled bool `mapstructure:"enabled"`
 }
 
+// DatabaseConfig holds database settings.
 type DatabaseConfig struct {
 	Path string `mapstructure:"path"`
 }
@@ -71,6 +75,24 @@ type HistoryConfig struct {
 	RetentionDays int `mapstructure:"retention_days"`
 }
 
+// BackupConfig holds the automatic backup settings.
+type BackupConfig struct {
+	// Enabled turns on the schedule. Off by default: whether a deployment
+	// keeps copies at all, and where they live, is an operator decision, not
+	// a default this process should make for it.
+	Enabled bool `mapstructure:"enabled"`
+	// Schedule is the cron expression of the snapshot, in the server's local
+	// time, the same five-field form the task schedules use.
+	Schedule string `mapstructure:"schedule"`
+	// Dir is where the snapshots land.
+	Dir string `mapstructure:"dir"`
+	// KeepDaily keeps the newest snapshot of each of this many recent days.
+	KeepDaily int `mapstructure:"keep_daily"`
+	// KeepMonthly keeps the oldest snapshot of each of this many recent
+	// months: the anchor a restore reaches for once the recent days are gone.
+	KeepMonthly int `mapstructure:"keep_monthly"`
+}
+
 // OIDCConfig holds the resource server half of the OIDC setup.
 //
 // The browser signs in on its own and sends the resulting access token as a
@@ -78,7 +100,8 @@ type HistoryConfig struct {
 // requests and no reverse proxy has to be trusted, which is what makes the
 // server stateless.
 type OIDCConfig struct {
-	// Disabled turns off token verification and impersonates DisabledSub.
+	// Disabled turns off token verification and impersonates the subject
+	// returned by auth.Verifier.DevSub.
 	// Local development only - never enable it in production.
 	Disabled    bool   `mapstructure:"disabled"`
 	DisabledSub string `mapstructure:"disabled_sub"`
@@ -147,6 +170,9 @@ type FrontendConfig struct {
 	// RedirectPath is where the provider sends the browser back; it has to match
 	// the callback registered on the client
 	RedirectPath string `mapstructure:"redirect_path"`
+	// RepoURL is the project repository, linked from the sidebar. Empty hides
+	// the link, which is what a fork with no public home wants.
+	RepoURL string `mapstructure:"repo_url"`
 }
 
 // CryptoConfig holds credential encryption settings
@@ -160,24 +186,73 @@ type DNSPodConfig struct {
 	Timeout  int    `mapstructure:"timeout"`
 }
 
-// IPEndpoint is an IP detection source that returns a JSON body instead of a
-// bare address. Path names the JSON field holding the address, walked from the
-// root (e.g. Path:["data","ip"] reads {"data":{"ip":"..."}}). An empty path
-// falls back to the "ip" key, matching the common case.
-type IPEndpoint struct {
-	URL  string   `mapstructure:"url"`
-	Path []string `mapstructure:"path"`
+// IPDetectConfig holds public IP detection settings. The sources themselves
+// live in the database (the ip_pool table), edited through the API; only how
+// long one source gets before the pool moves on is set here.
+//
+// DefaultsFile names a YAML list used for any family the database has no
+// enabled source for. It is the floor under a fresh or emptied pool: the
+// database wins whenever it names a source, so the file never outranks what
+// someone configured in the UI.
+type IPDetectConfig struct {
+	Timeout      int    `mapstructure:"timeout"`
+	DefaultsFile string `mapstructure:"defaults_file"`
+	// Defaults is DefaultsFile parsed. Load fills it; the file itself is only
+	// read at startup.
+	Defaults []ipdetect.DefaultSource `mapstructure:"-"`
 }
 
-// IPDetectConfig holds public IP detection settings, with separate v4 and v6
-// endpoint pools. Plain pools return the bare address; JSON pools return a JSON
-// document with the address under the configured path.
-type IPDetectConfig struct {
-	V4      []string     `mapstructure:"v4"`
-	V6      []string     `mapstructure:"v6"`
-	V4JSON  []IPEndpoint `mapstructure:"v4_json"`
-	V6JSON  []IPEndpoint `mapstructure:"v6_json"`
-	Timeout int          `mapstructure:"timeout"`
+// loadDefaultSources reads the fallback pool file, if it exists.
+//
+// A missing file is ordinary: the pool normally comes from the database. A
+// file that exists is deployment configuration and is checked the way a row
+// is, because a source that can never answer would otherwise sit there
+// looking like a working fallback.
+func loadDefaultSources(path string) ([]ipdetect.DefaultSource, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			slog.Info("no default IP pool file, using the database pool", "path", path)
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read the default IP pool %s: %w", path, err)
+	}
+
+	v := viper.New()
+	v.SetConfigFile(path)
+	if err := v.ReadInConfig(); err != nil {
+		return nil, fmt.Errorf("read the default IP pool %s: %w", path, err)
+	}
+	var file struct {
+		Sources []ipdetect.DefaultSource `mapstructure:"sources"`
+	}
+	if err := v.Unmarshal(&file); err != nil {
+		return nil, fmt.Errorf("parse the default IP pool %s: %w", path, err)
+	}
+
+	for i := range file.Sources {
+		src := &file.Sources[i]
+		src.Family = strings.ToLower(strings.TrimSpace(src.Family))
+		src.URL = strings.TrimSpace(src.URL)
+		src.Path = strings.TrimSpace(src.Path)
+		src.Name = strings.TrimSpace(src.Name)
+		if src.Family != model.IPFamilyV4 && src.Family != model.IPFamilyV6 {
+			return nil, fmt.Errorf("%s: source %d has family %q, want v4 or v6", path, i+1, src.Family)
+		}
+		// Same bound the API enforces on a stored row: a fallback source
+		// that never answers must not hold a run open.
+		if src.TimeoutSec < 0 || src.TimeoutSec > ipdetect.MaxSourceTimeoutSec {
+			return nil, fmt.Errorf("%s: source %d has timeout_sec %d, want 0..%d",
+				path, i+1, src.TimeoutSec, ipdetect.MaxSourceTimeoutSec)
+		}
+		if err := ipdetect.ValidateSource(src.URL, src.Path); err != nil {
+			return nil, fmt.Errorf("%s: source %d: %w", path, i+1, err)
+		}
+	}
+	return file.Sources, nil
 }
 
 // SchedulerConfig holds global DDNS scheduler settings
@@ -237,13 +312,13 @@ type ACMEConfig struct {
 	// subdirectory named after it, holding the four PEM files; a certificate may
 	// name a subdirectory of its own, but never a path outside this root.
 	OutputDir string `mapstructure:"output_dir"`
-	// RenewBeforeDays is how long before notAfter a certificate is renewed.
-	// 0 turns automatic renewal off, leaving only the manual button.
+	// RenewBeforeDays is how long before notAfter a certificate is renewed,
+	// unless the certificate names its own window. 0 turns automatic renewal
+	// off, leaving only the manual button.
 	RenewBeforeDays int `mapstructure:"renew_before_days"`
-	// CheckHour is the local hour of the daily renewal check, 0-23.
-	//
-	// A check also runs about a minute after start, so a process that was down
-	// at that hour does not skip a day of renewals.
+	// CheckHour is the local hour of the daily check a new certificate starts
+	// with, 0-23. The check itself runs every minute and each certificate
+	// carries the schedule it was given, so this only seeds new rows.
 	CheckHour int `mapstructure:"check_hour"`
 	// KeyMode is the permission of privkey.pem, in octal. 0600 keeps the key to
 	// this process, and that is normally enough: the image runs as root, which a
@@ -262,6 +337,16 @@ type ACMEConfig struct {
 	// KeyFileMode is KeyMode parsed into the type the file writer needs. Load
 	// sets it; the configuration file only carries the text.
 	KeyFileMode os.FileMode `mapstructure:"-"`
+}
+
+// DefaultRenewCron is the schedule a certificate starts with when it names
+// none: the check on the first of the month, at the configured hour.
+//
+// Monthly rather than daily because a ninety-day certificate only has to be
+// looked at a few times; a minute tick is cheap but the CA is not the only
+// thing being polite to. The check at start covers the day a restart swallows.
+func (a ACMEConfig) DefaultRenewCron() string {
+	return fmt.Sprintf("0 %d 1 * *", a.CheckHour)
 }
 
 // NotifierConfig holds the delivery settings of notification channels
@@ -283,6 +368,7 @@ type Config struct {
 	Metrics   MetricsConfig   `mapstructure:"metrics"`
 	Database  DatabaseConfig  `mapstructure:"database"`
 	History   HistoryConfig   `mapstructure:"history"`
+	Backup    BackupConfig    `mapstructure:"backup"`
 	OIDC      OIDCConfig      `mapstructure:"oidc"`
 	Frontend  FrontendConfig  `mapstructure:"frontend"`
 	Crypto    CryptoConfig    `mapstructure:"crypto"`
@@ -320,6 +406,11 @@ func setDefaults(v *viper.Viper) {
 	// ever grows, and a record that flaps every five minutes fills it with rows
 	// nobody will ever page through.
 	v.SetDefault("history.retention_days", 90)
+	v.SetDefault("backup.enabled", false)
+	v.SetDefault("backup.schedule", "0 3 * * *")
+	v.SetDefault("backup.dir", "backups")
+	v.SetDefault("backup.keep_daily", 7)
+	v.SetDefault("backup.keep_monthly", 6)
 
 	// Every key needs a default: viper only lets AutomaticEnv override a key it
 	// already knows about, so a missing one turns its environment variable into
@@ -343,21 +434,19 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("frontend.logout_url_template", "")
 	v.SetDefault("frontend.scope", "openid profile email groups")
 	v.SetDefault("frontend.redirect_path", "/auth/callback")
+	v.SetDefault("frontend.repo_url", "")
 
 	v.SetDefault("crypto.key_file", "data/secret.key")
 
 	v.SetDefault("dnspod.endpoint", "dnspod.tencentcloudapi.com")
 	v.SetDefault("dnspod.timeout", 30)
 
-	// No built-in address pool: which services are asked for the public address
-	// is a deployment decision, so it lives in the configuration only. See
-	// config.example.yml at the repository root for a working set.
-	v.SetDefault("ipdetect.v4", []string{})
-	v.SetDefault("ipdetect.v6", []string{})
-	v.SetDefault("ipdetect.v4_json", []IPEndpoint{})
-	v.SetDefault("ipdetect.v6_json", []IPEndpoint{})
-	// Per source: how long one service gets before the pool moves on
+	// The sources live in the database and are edited through the API; only the
+	// per-source timeout is set here. defaults_file is the fallback list used
+	// when a family has no enabled row, so a fresh deployment detects its
+	// address without being configured first. A missing file is not an error.
 	v.SetDefault("ipdetect.timeout", 30)
+	v.SetDefault("ipdetect.defaults_file", "ip-pool-defaults.yml")
 
 	v.SetDefault("scheduler.enabled", true)
 	v.SetDefault("scheduler.fail_threshold", 3)
@@ -400,20 +489,10 @@ func setDefaults(v *viper.Viper) {
 func (c *Config) Validate() []string {
 	var warnings []string
 
-	// Nothing in the code falls back to a built-in pool any more, so an empty
-	// one is not "use the defaults" but "detection can never succeed".
-	if len(c.IPDetect.V4) == 0 && len(c.IPDetect.V4JSON) == 0 {
-		warnings = append(warnings,
-			"ipdetect.v4 and ipdetect.v4_json are both empty: no source is left to detect the public IPv4 address, so every A record task fails")
-	}
-	if len(c.IPDetect.V6) == 0 && len(c.IPDetect.V6JSON) == 0 {
-		warnings = append(warnings,
-			"ipdetect.v6 and ipdetect.v6_json are both empty: no source is left to detect the public IPv6 address, so every AAAA record task fails")
-	}
-
 	// Reported even when verification is off: the setting most likely to be
 	// wrong in exactly that setup is the address pool, which is why the rest of
-	// the checks still run.
+	// the checks still run. The pool itself lives in the database now, and an
+	// empty one is refused when its last source is removed.
 	if c.OIDC.Disabled {
 		warnings = append(warnings,
 			"AUTH_DISABLED=true: no identity check at all, anyone who can reach this port can read and write DNS records")
@@ -475,6 +554,17 @@ func (c *Config) Validate() []string {
 				": every entry must be a CIDR or an IP address")
 	}
 
+	// An unparseable schedule with the switch on means the database is never
+	// backed up while the operator believes it is. The scheduler refuses to
+	// start with it; this names the problem at the same place the rest of the
+	// configuration is read back.
+	if c.Backup.Enabled {
+		if _, err := cron.ParseStandard(c.Backup.Schedule); err != nil {
+			warnings = append(warnings,
+				fmt.Sprintf("backup.schedule %q is not a valid cron expression: the schedule is not started and the database is not backed up automatically", c.Backup.Schedule))
+		}
+	}
+
 	return warnings
 }
 
@@ -517,6 +607,7 @@ var bareEnvVars = []struct {
 	{"frontend.redirect_path", "OIDC_REDIRECT_PATH"},
 	{"frontend.provider_name", "OIDC_PROVIDER_NAME"},
 	{"frontend.logout_url_template", "OIDC_LOGOUT_URL"},
+	{"frontend.repo_url", "REPO_URL"},
 }
 
 // Load loads the configuration. An empty path means defaults plus env vars only.
@@ -546,28 +637,21 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 
+	// The fallback pool is deployment configuration like the rest of this
+	// file, so a broken one stops the start: silently detecting with nothing
+	// would surface as every task failing later.
+	defaults, err := loadDefaultSources(cfg.IPDetect.DefaultsFile)
+	if err != nil {
+		return nil, err
+	}
+	cfg.IPDetect.Defaults = defaults
+
 	// Viper cannot reliably turn a single environment variable into a []string,
 	// so the list is read and split here instead of relying on AutomaticEnv.
 	// A variable set to nothing is an instruction to clear the list, not an
 	// absent one: an operator has to be able to end up trusting nobody.
 	if raw, ok := os.LookupEnv("DDNS_NOTIFIER_ALLOW_PRIVATE"); ok {
 		cfg.Notifier.AllowPrivate = splitList(raw)
-	}
-	// The two other list-only blocks: a value such as "https://a.example.com,
-	// https://b.example.com" leaves a leading space on the second entry, which
-	// then fails every probe for no visible reason. Allowing whitespace around
-	// the comma costs nothing and matches what file configuration does.
-	cfg.IPDetect.V4 = trimList(cfg.IPDetect.V4)
-	cfg.IPDetect.V6 = trimList(cfg.IPDetect.V6)
-	// The JSON pools have the same problem on every field: an untrimmed URL
-	// fails every probe, and an untrimmed path never matches a key.
-	for i := range cfg.IPDetect.V4JSON {
-		cfg.IPDetect.V4JSON[i].URL = strings.TrimSpace(cfg.IPDetect.V4JSON[i].URL)
-		cfg.IPDetect.V4JSON[i].Path = trimList(cfg.IPDetect.V4JSON[i].Path)
-	}
-	for i := range cfg.IPDetect.V6JSON {
-		cfg.IPDetect.V6JSON[i].URL = strings.TrimSpace(cfg.IPDetect.V6JSON[i].URL)
-		cfg.IPDetect.V6JSON[i].Path = trimList(cfg.IPDetect.V6JSON[i].Path)
 	}
 
 	// gin panics outside every middleware on a mode it does not recognise, so a

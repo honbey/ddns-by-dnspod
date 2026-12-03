@@ -1,7 +1,7 @@
 /** TLS certificates issued through ACME DNS-01 against the same accounts. */
 import { request } from '@/lib/http'
 import { API_PAGE_SIZE, collectPages } from '@/lib/lists'
-import type { Certificate, PagedCertificate } from '@/lib/types'
+import type { Certificate, NotifyBindingInput, PagedCertificate } from '@/lib/types'
 
 export interface CertificateInput {
   name: string
@@ -10,8 +10,12 @@ export interface CertificateInput {
   domains: string[]
   key_type: string
   output_dir?: string
-  auto_renew?: boolean
+  /** Five-field schedule for the renewal check; empty renews by hand only. */
+  renew_cron?: string
+  /** Days before expiry to renew; 0 uses the deployment default. */
+  renew_before_days?: number
   notify_on_issue?: boolean
+  notifications?: NotifyBindingInput[]
 }
 
 /** Every certificate; the table filters client side, so it reads the pages through. */

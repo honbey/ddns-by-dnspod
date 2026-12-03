@@ -40,6 +40,8 @@ describe('statusVariant', () => {
     ['FAIL', 'destructive'],
     ['SKIP', 'secondary'],
     ['RUNNING', 'secondary'],
+    ['SENT', 'default'],
+    ['SKIPPED', 'secondary'],
     ['', 'outline'],
   ] as const)('maps %s onto %s', (status, variant) => {
     expect(statusVariant(status)).toBe(variant)

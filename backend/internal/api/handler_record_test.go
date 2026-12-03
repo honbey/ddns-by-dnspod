@@ -1,14 +1,17 @@
 package api
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	tcCommon "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 
 	"ddns-by-dnspod/internal/api/middleware"
 	"ddns-by-dnspod/internal/model"
@@ -25,6 +28,76 @@ func batchCreatePayload(n int) map[string]any {
 		})
 	}
 	return map[string]any{"items": items}
+}
+
+// recordStub answers record writes the way DNSPod does and keeps the request
+// bodies, so a test can see exactly what would have been sent. The SDK always
+// speaks https, hence a TLS server and DefaultHttpClient for its certificate.
+type recordStub struct {
+	server  *httptest.Server
+	mu      sync.Mutex
+	bodies  []map[string]any
+	actions []string
+}
+
+func newRecordStub(t *testing.T) *recordStub {
+	t.Helper()
+
+	stub := &recordStub{}
+	stub.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode DNSPod request: %v", err)
+		}
+		action := r.Header.Get("X-TC-Action")
+		stub.mu.Lock()
+		stub.bodies = append(stub.bodies, body)
+		stub.actions = append(stub.actions, action)
+		stub.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch action {
+		case "DescribeRecordList":
+			_, _ = w.Write([]byte(`{"Response":{"RecordList":[{"RecordId":1,"Name":"www","Type":"A","Value":"192.0.2.1","Line":"默认","TTL":600,"Status":"ENABLE"},{"RecordId":2,"Name":"api","Type":"A","Value":"192.0.2.2","Line":"默认","TTL":600,"Status":"ENABLE"}],"RecordCountInfo":{"TotalCount":2},"RequestId":"test"}}`))
+		case "DescribeRecordGroupList":
+			_, _ = w.Write([]byte(`{"Response":{"GroupList":[{"GroupId":7,"GroupName":"ops","GroupType":"custom"}],"RequestId":"test"}}`))
+		default:
+			_, _ = w.Write([]byte(`{"Response":{"RecordId":123,"GroupId":7,"RequestId":"test"}}`))
+		}
+	}))
+	t.Cleanup(stub.server.Close)
+
+	previous := tcCommon.DefaultHttpClient
+	tcCommon.DefaultHttpClient = &http.Client{
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+	}
+	t.Cleanup(func() { tcCommon.DefaultHttpClient = previous })
+
+	return stub
+}
+
+// endpoint is what cfg.DNSPod.Endpoint takes: a host and port, no scheme.
+func (s *recordStub) endpoint() string {
+	return strings.TrimPrefix(s.server.URL, "https://")
+}
+
+// requests returns the bodies received so far.
+func (s *recordStub) requests() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]map[string]any(nil), s.bodies...)
+}
+
+// actionCount counts calls of one TencentCloud action.
+func (s *recordStub) actionCount(action string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for _, got := range s.actions {
+		if got == action {
+			count++
+		}
+	}
+	return count
 }
 
 // The batch calls issue one DNSPod request per item, so an unbounded list would
@@ -173,7 +246,7 @@ func TestCreateRecordRequiresAHost(t *testing.T) {
 func TestBatchCreateRefusesAnItemWithoutAHost(t *testing.T) {
 	srv, cfg := newTestServer(t)
 
-	const want = "sub_domain, record_type and value are required for every item"
+	const want = "each item requires sub_domain, record_type and value"
 	cases := []struct {
 		name string
 		item map[string]any
@@ -479,5 +552,436 @@ func TestRecordStatusIsCheckedLocally(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "ENABLE") {
 		t.Fatalf("the refusal does not name the two values it accepts: %s", rec.Body.String())
+	}
+}
+
+// A create that names no TTL must not leave the choice to the zone default:
+// the API has always meant 600 by omission, which is what the form sends.
+func TestCreateRecordDefaultsTTLTo600(t *testing.T) {
+	cases := []struct {
+		name string
+		body map[string]any
+		want float64
+	}{
+		{"no ttl", map[string]any{"sub_domain": "home", "record_type": "A", "value": "1.2.3.4"}, 600},
+		{"ttl 0", map[string]any{"sub_domain": "home", "record_type": "A", "value": "1.2.3.4", "ttl": 0}, 600},
+		{"explicit ttl", map[string]any{"sub_domain": "home", "record_type": "A", "value": "1.2.3.4", "ttl": 300}, 300},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := newRecordStub(t)
+			srv, cfg := newTestServer(t)
+			cfg.DNSPod.Endpoint = stub.endpoint()
+			cfg.DNSPod.Timeout = 2
+			newTestAccount(t, srv)
+
+			rec := do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/records", tc.body)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("want 201, got %d (%s)", rec.Code, rec.Body.String())
+			}
+
+			reqs := stub.requests()
+			if len(reqs) != 1 {
+				t.Fatalf("want one DNSPod create, got %d", len(reqs))
+			}
+			got, ok := reqs[0]["TTL"].(float64)
+			if !ok {
+				t.Fatalf("the create carried no TTL: %v", reqs[0])
+			}
+			if got != tc.want {
+				t.Fatalf("TTL = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The batch path builds its own create input per item, so it has to apply the
+// same default - an item that names no TTL cannot fall back to the zone.
+func TestBatchCreateDefaultsTTLTo600(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	cfg.DNSPod.Timeout = 2
+	newTestAccount(t, srv)
+
+	rec := do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/records/batch",
+		map[string]any{"items": []map[string]any{
+			{"sub_domain": "one", "record_type": "A", "value": "1.2.3.4"},
+			{"sub_domain": "two", "record_type": "A", "value": "1.2.3.5", "ttl": 300},
+		}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	reqs := stub.requests()
+	if len(reqs) != 2 {
+		t.Fatalf("want two DNSPod creates, got %d", len(reqs))
+	}
+	for i, want := range []float64{600, 300} {
+		got, ok := reqs[i]["TTL"].(float64)
+		if !ok {
+			t.Fatalf("item %d carried no TTL: %v", i, reqs[i])
+		}
+		if got != want {
+			t.Fatalf("item %d TTL = %v, want %v", i, got, want)
+		}
+	}
+}
+
+// The batch path builds its own create input per item, so a group named on an
+// item has to reach DNSPod - and one that names none must send none.
+func TestBatchCreateCarriesTheGroup(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	cfg.DNSPod.Timeout = 2
+	newTestAccount(t, srv)
+
+	rec := do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/records/batch",
+		map[string]any{"items": []map[string]any{
+			{"sub_domain": "one", "record_type": "A", "value": "1.2.3.4", "group_id": 7},
+			{"sub_domain": "two", "record_type": "A", "value": "1.2.3.5"},
+		}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	var creates []map[string]any
+	for _, body := range stub.requests() {
+		if body["SubDomain"] != nil {
+			creates = append(creates, body)
+		}
+	}
+	if len(creates) != 2 {
+		t.Fatalf("want two DNSPod creates, got %d", len(creates))
+	}
+	if got, ok := creates[0]["GroupId"].(float64); !ok || got != 7 {
+		t.Fatalf("the first item did not carry its group: %v", creates[0])
+	}
+	if _, present := creates[1]["GroupId"]; present {
+		t.Fatalf("an item without a group sent one: %v", creates[1])
+	}
+}
+
+// Update is the one write path where 0 keeps its meaning: ModifyRecord leaves
+// the field out, which is what leaves the record's TTL alone.
+func TestUpdateRecordKeepsZeroTTL(t *testing.T) {
+	t.Run("no ttl leaves it alone", func(t *testing.T) {
+		stub := newRecordStub(t)
+		srv, cfg := newTestServer(t)
+		cfg.DNSPod.Endpoint = stub.endpoint()
+		cfg.DNSPod.Timeout = 2
+		newTestAccount(t, srv)
+
+		rec := do(t, srv, cfg, http.MethodPut, "/api/domains/example.com/records/1", map[string]any{
+			"sub_domain":  "home",
+			"record_type": "A",
+			"value":       "1.2.3.4",
+			"line":        "默认",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+
+		reqs := stub.requests()
+		if len(reqs) != 1 {
+			t.Fatalf("want one DNSPod modify, got %d", len(reqs))
+		}
+		if ttl, ok := reqs[0]["TTL"]; ok {
+			t.Fatalf("an update without a TTL sent TTL %v, want it left out", ttl)
+		}
+	})
+
+	t.Run("explicit zero leaves it alone", func(t *testing.T) {
+		stub := newRecordStub(t)
+		srv, cfg := newTestServer(t)
+		cfg.DNSPod.Endpoint = stub.endpoint()
+		cfg.DNSPod.Timeout = 2
+		newTestAccount(t, srv)
+
+		rec := do(t, srv, cfg, http.MethodPut, "/api/domains/example.com/records/1", map[string]any{
+			"sub_domain":  "home",
+			"record_type": "A",
+			"value":       "1.2.3.4",
+			"line":        "默认",
+			"ttl":         0,
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+
+		reqs := stub.requests()
+		if len(reqs) != 1 {
+			t.Fatalf("want one DNSPod modify, got %d", len(reqs))
+		}
+		if ttl, ok := reqs[0]["TTL"]; ok {
+			t.Fatalf("an explicit zero TTL sent TTL %v, want it left out", ttl)
+		}
+	})
+
+	t.Run("explicit ttl is forwarded", func(t *testing.T) {
+		stub := newRecordStub(t)
+		srv, cfg := newTestServer(t)
+		cfg.DNSPod.Endpoint = stub.endpoint()
+		cfg.DNSPod.Timeout = 2
+		newTestAccount(t, srv)
+
+		rec := do(t, srv, cfg, http.MethodPut, "/api/domains/example.com/records/1", map[string]any{
+			"sub_domain":  "home",
+			"record_type": "A",
+			"value":       "1.2.3.4",
+			"line":        "默认",
+			"ttl":         300,
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+
+		reqs := stub.requests()
+		if len(reqs) != 1 {
+			t.Fatalf("want one DNSPod modify, got %d", len(reqs))
+		}
+		got, ok := reqs[0]["TTL"].(float64)
+		if !ok || got != 300 {
+			t.Fatalf("TTL = %v, want 300", reqs[0]["TTL"])
+		}
+	})
+}
+
+func TestCreateRecordGroupLimitsNameLength(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	newTestAccount(t, srv)
+
+	rec := do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/groups",
+		map[string]any{"name": strings.Repeat("长", 18)})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("want 400 for an 18-character name, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if len(stub.requests()) != 0 {
+		t.Fatalf("an invalid name must not reach DNSPod: %v", stub.requests())
+	}
+
+	rec = do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/groups",
+		map[string]any{"name": strings.Repeat("长", 12)})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("want 201 for a 12-character name, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	rec = do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/groups",
+		map[string]any{"name": strings.Repeat("长", 13)})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("want 400 for a 13-character name, got %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCreateRecordGroupSendsTrimmedName(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	newTestAccount(t, srv)
+
+	rec := do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/groups",
+		map[string]any{"name": "  ops  "})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("want 201, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	reqs := stub.requests()
+	if len(reqs) != 1 || reqs[0]["GroupName"] != "ops" {
+		t.Fatalf("want one create carrying the trimmed name, got %v", reqs)
+	}
+}
+
+func TestGroupWritesRejectTheDefaultGroup(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	newTestAccount(t, srv)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   map[string]any
+	}{
+		{http.MethodPut, "/api/domains/example.com/groups/0", map[string]any{"name": "x"}},
+		{http.MethodDelete, "/api/domains/example.com/groups/0", nil},
+	} {
+		rec := do(t, srv, cfg, tc.method, tc.path, tc.body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s %s: want 400, got %d (%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	if len(stub.requests()) != 0 {
+		t.Fatalf("default group writes must not reach DNSPod: %v", stub.requests())
+	}
+}
+
+func TestGroupWritesDistinguishInvalidIDFromDefaultGroup(t *testing.T) {
+	srv, cfg := newTestServer(t)
+	newTestAccount(t, srv)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		want   string
+	}{
+		{http.MethodPut, "/api/domains/example.com/groups/not-a-number", "invalid group id"},
+		{http.MethodDelete, "/api/domains/example.com/groups/not-a-number", "invalid group id"},
+		{http.MethodPut, "/api/domains/example.com/groups/0", "the default group cannot be renamed"},
+		{http.MethodDelete, "/api/domains/example.com/groups/0", "the default group cannot be deleted"},
+	} {
+		rec := do(t, srv, cfg, tc.method, tc.path, nil)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("%s %s: want 400 containing %q, got %d (%s)",
+				tc.method, tc.path, tc.want, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestMoveRecordsToGroupCapsTheItemCount(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	newTestAccount(t, srv)
+
+	ids := make([]uint64, maxBatchItems+1)
+	for i := range ids {
+		ids[i] = uint64(i + 1)
+	}
+	rec := do(t, srv, cfg, http.MethodPatch, "/api/domains/example.com/records/group",
+		map[string]any{"record_ids": ids, "group_id": 7})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("want 400, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if len(stub.requests()) != 0 {
+		t.Fatalf("an oversized batch must not reach DNSPod: %v", stub.requests())
+	}
+}
+
+func TestMoveRecordsToGroupChecksOwnership(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	newTestAccount(t, srv)
+
+	rec := do(t, srv, cfg, http.MethodPatch, "/api/domains/example.com/records/group",
+		map[string]any{"record_ids": []uint64{999}, "group_id": 0})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("want 404 for a record outside the domain, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	reqs := stub.requests()
+	if len(reqs) != 1 || reqs[0]["Limit"] == nil {
+		t.Fatalf("want only the ownership lookup, got %v", reqs)
+	}
+	if got := stub.actionCount("DescribeRecordGroupList"); got != 0 {
+		t.Fatalf("moving to the default group must not look up groups, got %d calls", got)
+	}
+}
+
+func TestCreateRecordChecksGroupOwnership(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	newTestAccount(t, srv)
+
+	body := func(groupID uint64) map[string]any {
+		return map[string]any{
+			"sub_domain": "www", "record_type": "A", "value": "192.0.2.9", "group_id": groupID,
+		}
+	}
+
+	rec := do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/records", body(999))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("want 404 for a group outside the domain, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := stub.actionCount("CreateRecord"); got != 0 {
+		t.Fatalf("a missing group must stop the create, got %d writes", got)
+	}
+
+	rec = do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/records", body(7))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("want 201 for an existing group, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := stub.actionCount("CreateRecord"); got != 1 {
+		t.Fatalf("want one create, got %d", got)
+	}
+}
+
+func TestBatchCreateChecksGroupOwnership(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	newTestAccount(t, srv)
+
+	rec := do(t, srv, cfg, http.MethodPost, "/api/domains/example.com/records/batch",
+		map[string]any{"items": []map[string]any{{
+			"sub_domain": "www", "record_type": "A", "value": "192.0.2.9", "group_id": 999,
+		}}})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("want 404 for a group outside the domain, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := stub.actionCount("CreateRecord"); got != 0 {
+		t.Fatalf("a missing group must stop the batch, got %d writes", got)
+	}
+}
+
+func TestRenameAndDeleteGroupReachTheProvider(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	newTestAccount(t, srv)
+
+	rec := do(t, srv, cfg, http.MethodPut, "/api/domains/example.com/groups/7",
+		map[string]any{"name": "renamed"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200 for a rename, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	rec = do(t, srv, cfg, http.MethodDelete, "/api/domains/example.com/groups/7", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200 for a delete, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	var renamed, deleted bool
+	for _, body := range stub.requests() {
+		if body["GroupName"] == "renamed" {
+			renamed = true
+		}
+		// A rename carries the name too, so only a name-less call is the delete.
+		if body["GroupId"] == float64(7) && body["Domain"] == "example.com" && body["GroupName"] == nil {
+			deleted = true
+		}
+	}
+	if !renamed || !deleted {
+		t.Fatalf("rename and delete must both reach DNSPod: %v", stub.requests())
+	}
+}
+
+func TestMoveRecordsToGroupSendsJoinedIDs(t *testing.T) {
+	stub := newRecordStub(t)
+	srv, cfg := newTestServer(t)
+	cfg.DNSPod.Endpoint = stub.endpoint()
+	newTestAccount(t, srv)
+
+	rec := do(t, srv, cfg, http.MethodPatch, "/api/domains/example.com/records/group",
+		map[string]any{"record_ids": []uint64{1, 2}, "group_id": 7})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	var move map[string]any
+	for _, body := range stub.requests() {
+		if body["RecordId"] != nil {
+			move = body
+		}
+	}
+	if move == nil {
+		t.Fatal("the move request never reached DNSPod")
+	}
+	if move["RecordId"] != "1|2" {
+		t.Fatalf("want joined ids 1|2, got %v", move["RecordId"])
+	}
+	if move["GroupId"] != float64(7) {
+		t.Fatalf("want group 7, got %v", move["GroupId"])
 	}
 }

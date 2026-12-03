@@ -139,3 +139,24 @@ func TestDefaultCacheTTLIsUsable(t *testing.T) {
 		t.Fatalf("record TTL should be shorter than domain TTL, got %+v", DefaultCacheTTL)
 	}
 }
+
+func TestSetIfEpochDropsStaleRead(t *testing.T) {
+	c := newCache[string](time.Minute)
+	seen := c.epoch()
+	c.invalidate("")
+	c.setIfEpoch("k", "stale", seen)
+
+	if _, ok := c.get("k"); ok {
+		t.Fatal("a read that started before invalidation must not be cached")
+	}
+}
+
+func TestSetIfEpochKeepsCurrentRead(t *testing.T) {
+	c := newCache[string](time.Minute)
+	seen := c.epoch()
+	c.setIfEpoch("k", "fresh", seen)
+
+	if got, ok := c.get("k"); !ok || got != "fresh" {
+		t.Fatalf("want fresh value, got %q ok=%v", got, ok)
+	}
+}

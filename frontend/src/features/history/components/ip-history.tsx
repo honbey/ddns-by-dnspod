@@ -7,9 +7,9 @@ import {
   type IPFamily,
   type IPHistoryQuery,
 } from '@/features/history/api'
-import { type IPChangePoint, type PagedIPChange } from '@/lib/types'
+import { type IPHistoryPoint, type PagedIPHistory } from '@/lib/types'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ErrorState } from '@/components/error-state'
 import { IPChangeChart } from '@/components/ip-change-chart'
 import { IPHistoryTable } from './ip-history-table'
@@ -18,8 +18,8 @@ import { IPHistoryTable } from './ip-history-table'
 const CHART_BARS = 12
 
 /** Shared empty lists, so an absent answer does not rebuild the arrays. */
-const NO_POINTS: IPChangePoint[] = []
-const NO_CHANGES: PagedIPChange['items'] = []
+const NO_POINTS: IPHistoryPoint[] = []
+const NO_CHANGES: PagedIPHistory['items'] = []
 
 /**
  * This host's public address over time, independent of any domain or task.
@@ -56,20 +56,11 @@ export function IPHistory() {
   const items = history.data?.items ?? NO_CHANGES
   const total = history.data?.total ?? 0
 
-  const summary = history.isPending
-    ? t('history.loading')
-    : total === 1
-      ? t('history.ipCountOne')
-      : t('history.ipCount', { total })
-
   return (
-    <div className='flex flex-1 flex-col gap-4'>
+    <div className='flex min-h-0 flex-1 flex-col gap-4'>
       <Card className='flex flex-col'>
         <CardHeader>
           <CardTitle>{t('dashboard.addressLifetime')}</CardTitle>
-          <CardDescription>
-            {t('history.ipChartDescription', { count: CHART_BARS })}
-          </CardDescription>
         </CardHeader>
         <CardContent className='flex h-72 items-center justify-center'>
           {/* A failed refresh keeps the last chart on screen; only a failed
@@ -87,7 +78,6 @@ export function IPHistory() {
       ) : (
         <>
           <div className='flex items-center justify-between gap-2'>
-            <p className='text-muted-foreground text-sm'>{summary}</p>
             {/* A failed refresh keeps the rows on screen; the retry sits
                 beside them instead of replacing them. */}
             {history.isError ? (

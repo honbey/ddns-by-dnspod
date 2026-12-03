@@ -12,6 +12,7 @@ import (
 	"ddns-by-dnspod/internal/ipdetect"
 	"ddns-by-dnspod/internal/model"
 	"ddns-by-dnspod/internal/notifier"
+	"ddns-by-dnspod/internal/notify"
 )
 
 // A host whose address moved takes every record with it. Announcing each one
@@ -20,12 +21,13 @@ import (
 
 func changedRow(sub, oldIP, newIP string) *Result {
 	return &Result{
+		TaskID:     1,
 		Domain:     "example.com",
-		SubDomain:  sub,
+		Host:       sub,
 		RecordType: "A",
 		OldIP:      oldIP,
 		NewIP:      newIP,
-		Status:     model.StatusOK,
+		Result:     model.StatusOK,
 		Message:    oldIP + " -> " + newIP,
 		Changed:    true,
 		notify:     true,
@@ -34,11 +36,12 @@ func changedRow(sub, oldIP, newIP string) *Result {
 
 func failedRow(sub, ip, reason string) *Result {
 	return &Result{
+		TaskID:     1,
 		Domain:     "example.com",
-		SubDomain:  sub,
+		Host:       sub,
 		RecordType: "A",
 		OldIP:      ip,
-		Status:     model.StatusFAIL,
+		Result:     model.StatusFAIL,
 		Message:    reason,
 		notify:     true,
 	}
@@ -166,6 +169,31 @@ func TestNotifyRunSendsOneRequestForManyChanges(t *testing.T) {
 	if err := st.DB().Create(&channel).Error; err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
+	// An empty template body keeps the default JSON payload, which is what this
+	// test inspects.
+	template := model.NotifyTemplate{Name: "plain", Event: model.NotifyEventDDNS}
+	if err := st.DB().Create(&template).Error; err != nil {
+		t.Fatalf("create template: %v", err)
+	}
+	// The notification list lives on the task row now; notifyRun loads the
+	// task by the id the results carry. The task needs a real account for the
+	// foreign key.
+	account := model.Account{Name: "test", SecretID: "id", SecretKey: "key"}
+	if err := st.DB().Create(&account).Error; err != nil {
+		t.Fatalf("create account: %v", err)
+	}
+	task := model.DDNSTask{
+		AccountID: account.ID,
+		Domain:    "example.com",
+		Hosts:     model.HostList{"@"},
+		Notifications: model.NotificationList{{
+			ChannelID: channel.ID, TemplateID: template.ID,
+		}},
+	}
+	task.ID = 1
+	if err := st.DB().Create(&task).Error; err != nil {
+		t.Fatalf("create task: %v", err)
+	}
 
 	e := NewExecutor(st,
 		ipdetect.NewWithJSON(nil, nil, nil, nil, 1),
@@ -188,5 +216,97 @@ func TestNotifyRunSendsOneRequestForManyChanges(t *testing.T) {
 	}
 	if !strings.Contains(bodies[0], `"records"`) {
 		t.Fatalf("the payload does not carry the per-record list: %s", bodies[0])
+	}
+}
+
+// A failure threshold announces the whole attempt, unchanged rows included, so
+// those rows reach the message builder. They watched, they did not move: the
+// counts must leave them out of "updated".
+func TestBuildRunMessageDoesNotCountUnchangedRowsAsUpdated(t *testing.T) {
+	unchanged := &Result{
+		TaskID:     1,
+		Domain:     "example.com",
+		Host:       "old",
+		RecordType: "A",
+		OldIP:      "1.2.3.4",
+		NewIP:      "1.2.3.4",
+		Result:     model.StatusSKIP,
+		Message:    "IP unchanged (1.2.3.4)",
+		notify:     true,
+	}
+	msg, ok := buildRunMessage([]*Result{
+		changedRow("home", "1.2.3.4", "5.6.7.8"),
+		unchanged,
+		failedRow("dead", "5.6.7.8", "the record could not be updated"),
+	})
+	if !ok {
+		t.Fatal("the rows asked to be announced")
+	}
+	if msg.Title != "DDNS update: 1 updated, 1 failed" {
+		t.Fatalf("title = %q, want the counts to leave the unchanged row out", msg.Title)
+	}
+}
+
+// A task without bindings of its own announces through the deployment
+// defaults, and the attempt lands in the delivery log like any other: that is
+// what makes "tell me about every change" one setting.
+func TestNotifyRunFallsBackToTheDefaultBindings(t *testing.T) {
+	st := newTestStore(t)
+
+	var bodies []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hook.Close()
+
+	cfg, err := json.Marshal(map[string]string{"url": hook.URL})
+	if err != nil {
+		t.Fatalf("marshal channel config: %v", err)
+	}
+	channel := model.NotifyChannel{Name: "hook", Type: model.ChannelWebhook, Enabled: true, Config: string(cfg)}
+	if err := st.DB().Create(&channel).Error; err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	// The default names no template: the built-in message is what should be
+	// sent, so the binding carries template_id 0.
+	if err := notify.SaveDefaults(st.DB(), model.NotificationList{{ChannelID: channel.ID}}); err != nil {
+		t.Fatalf("save defaults: %v", err)
+	}
+
+	account := model.Account{Name: "test", SecretID: "id", SecretKey: "key"}
+	if err := st.DB().Create(&account).Error; err != nil {
+		t.Fatalf("create account: %v", err)
+	}
+	task := model.DDNSTask{
+		AccountID: account.ID,
+		Domain:    "example.com",
+		Hosts:     model.HostList{"@"},
+	}
+	task.ID = 1
+	if err := st.DB().Create(&task).Error; err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	e := NewExecutor(st,
+		ipdetect.NewWithJSON(nil, nil, nil, nil, 1),
+		notifier.New(nil, notifier.Config{AllowPrivate: []string{"127.0.0.0/8"}}),
+		config.DNSPodConfig{}, config.SchedulerConfig{}, config.CacheConfig{})
+
+	e.notifyRun([]*Result{changedRow("a", "1.1.1.1", "2.2.2.2")})
+
+	if len(bodies) != 1 {
+		t.Fatalf("%d requests were sent, want one through the default binding", len(bodies))
+	}
+	var entry model.NotificationLog
+	if err := st.DB().First(&entry).Error; err != nil {
+		t.Fatalf("read the delivery log: %v", err)
+	}
+	if entry.OwnerType != model.NotifyOwnerTask || entry.OwnerID == nil || *entry.OwnerID != 1 {
+		t.Fatalf("log owner = %s %v, want task 1", entry.OwnerType, entry.OwnerID)
+	}
+	if entry.TemplateID != 0 || entry.Status != model.NotifyLogSent {
+		t.Fatalf("log = %+v, want SENT through the built-in message", entry)
 	}
 }

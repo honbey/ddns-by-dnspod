@@ -24,8 +24,8 @@ func Metrics() gin.HandlerFunc {
 		start := time.Now()
 		defer func() {
 			metrics.DecInFlight()
-			// FullPath is the template ("/api/todos/:id"); an unmatched path
-			// has none, and its raw form would be unbounded.
+			// FullPath is the template ("/api/ddns/tasks/:id"); an unmatched
+			// path has none, and its raw form would be unbounded.
 			route := c.FullPath()
 			if route == "" {
 				route = "unmatched"

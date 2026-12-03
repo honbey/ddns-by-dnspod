@@ -2,11 +2,13 @@ package ipdetect
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestExtractJSONPath(t *testing.T) {
@@ -124,6 +126,54 @@ func TestDetectReportsWhenEverySourceFails(t *testing.T) {
 	}
 }
 
+// Concurrent callers for one family share a single walk of the pool: Run All
+// fires several task runs at once, and they all want the same address.
+func TestConcurrentDetectSharesOneWalk(t *testing.T) {
+	var hits int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Only the walk that starts first is held; a second walk would answer
+		// at once and with a different address, which the assertions catch.
+		if atomic.AddInt32(&hits, 1) == 1 {
+			close(started)
+			<-release
+			fmt.Fprint(w, "1.2.3.4")
+			return
+		}
+		fmt.Fprint(w, "9.9.9.9")
+	}))
+	defer source.Close()
+
+	d := New([]string{source.URL}, nil, 5)
+
+	results := make(chan string, 2)
+	call := func() {
+		ip, err := d.Detect(context.Background(), V4)
+		if err != nil {
+			results <- "err: " + err.Error()
+			return
+		}
+		results <- ip
+	}
+	go call()
+	<-started
+	go call()
+	// Time for the second caller to reach the walk in progress before it ends.
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+
+	for i := 0; i < 2; i++ {
+		if got := <-results; got != "1.2.3.4" {
+			t.Fatalf("caller %d got %q, want the shared answer", i+1, got)
+		}
+	}
+	if n := atomic.LoadInt32(&hits); n != 1 {
+		t.Fatalf("the source was hit %d time(s), want one shared walk", n)
+	}
+}
+
 func TestValidateFamily(t *testing.T) {
 	d := &Detector{}
 	cases := []struct {
@@ -162,5 +212,57 @@ func TestValidateFamily(t *testing.T) {
 				t.Fatalf("expected error for %s", c.name)
 			}
 		})
+	}
+}
+
+// A caller giving up - a browser leaving or a shutdown - cuts the probe short.
+// The source did not fail, so it must not collect a strike.
+func TestDetectDoesNotReportCallerCancellation(t *testing.T) {
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	var reported atomic.Int32
+	d := NewFromPool(Pool{V4: []Endpoint{{ID: 7, URL: srv.URL}}}, 5)
+	d.OnResult = func(uint, error) { reported.Add(1) }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	_, err := d.Detect(ctx, V4)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Detect error = %v, want context.Canceled", err)
+	}
+	if got := reported.Load(); got != 0 {
+		t.Fatalf("OnResult called %d time(s), want none for an abandoned walk", got)
+	}
+}
+
+// A source that runs out of its own time is a failure, not an abandonment. The
+// caller's context is still live here, so the outcome must be recorded.
+func TestDetectReportsItsOwnTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	var reported atomic.Int32
+	d := NewFromPool(Pool{V4: []Endpoint{{ID: 7, URL: srv.URL}}}, 1)
+	d.OnResult = func(uint, error) { reported.Add(1) }
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := d.Detect(ctx, V4); err == nil {
+		t.Fatal("a source that timed out must fail detection")
+	}
+	if got := reported.Load(); got != 1 {
+		t.Fatalf("OnResult called %d time(s), want one for the timed-out source", got)
 	}
 }

@@ -1,3 +1,6 @@
+# Timeouts are in seconds unless the key name ends in _ms in YAML (_MS in
+# env var names). Keys ending in _sec are also seconds; *_ms keys are milliseconds.
+
 server:
   # Listen address.
   listen: ":8080"
@@ -26,6 +29,22 @@ metrics:
 database:
   # SQLite file path; mount this directory in containers.
   path: "data/ddns.db"
+
+backup:
+  # Automatic snapshots of the database above. Off by default: whether a
+  # deployment keeps copies is an operator decision. Back up the key file
+  # (crypto.key_file) wherever these go: without it a restored database is
+  # unreadable.
+  enabled: false
+  # Five-field cron, in the server's local time.
+  schedule: "0 3 * * *"
+  # Where the snapshots land, one file per run.
+  dir: "backups"
+  # Newest snapshot of each of this many recent days...
+  keep_daily: 7
+  # ...plus the oldest snapshot of each of this many recent months. The newest
+  # snapshot is kept either way, whatever its age.
+  keep_monthly: 6
 
 history:
   # Days a change history row is kept; 0 keeps everything.
@@ -65,6 +84,8 @@ frontend:
   # For IdPs without a standard logout, e.g. Authelia's /logout?rd={redirectUrl}.
   # Empty hides the "sign out everywhere" entry.
   logout_url_template: "https://auth.example.com/logout?rd={redirectUrl}"
+  # Project repository linked from the sidebar; empty hides the link.
+  repo_url: ""
   scope: "openid profile email groups"
   # Must match the callback registered at the IdP.
   redirect_path: "/auth/callback"
@@ -79,32 +100,14 @@ dnspod:
   timeout: 30
 
 ipdetect:
-  # Address pools are entirely configured here; an empty pool means detection fails.
-  # Within a family, sources are tried in order: plain text first, then JSON.
-  # timeout is the per-source limit.
+  # Detection sources live in the database (Settings -> IP pool) and are edited
+  # in the UI; timeout is the per-source limit.
   timeout: 30
-  # IPv4 pool.
-  v4:
-    - "https://api.ipify.org"
-    - "http://ipv4.ip.sb"
-    - "http://api-ipv4.ip.sb"
-    - "https://v4.ident.me"
-    - "https://v4.tnedi.me"
-    - "https://ipv4.icanhazip.com"
-  # IPv6 pool, for AAAA records.
-  v6:
-    - "https://api6.ipify.org"
-    - "https://v6.ident.me"
-    - "https://ipv6.icanhazip.com"
-  # JSON sources; path locates the IP field from the root (nestable), defaulting to "ip".
-  v4_json:
-    - url: "https://ipv4.jsonip.com"
-      path:
-        - "ip"
-  v6_json:
-    - url: "https://ipv6.jsonip.com"
-      path:
-        - "ip"
+  # Fallback list used for a family the database has no enabled source for.
+  # The database wins whenever it names one, so this only fills a fresh or
+  # emptied pool. A missing file is fine; a malformed one refuses to start.
+  # The repository ships ip-pool-defaults.yml in this shape; edit it directly.
+  defaults_file: "ip-pool-defaults.yml"
 
 scheduler:
   enabled: true
@@ -136,9 +139,11 @@ acme:
   # Each certificate gets a subdirectory with cert.pem, chain.pem, fullchain.pem
   # and privkey.pem (certbot names). The image sets this to /certs.
   output_dir: "certs"
-  # Renew once this many days are left; 0 turns automatic renewal off.
+  # Renew once this many days are left, unless the certificate names its own
+  # window; 0 turns automatic renewal off.
   renew_before_days: 30
-  # Local hour of the daily check; a check also runs shortly after start.
+  # Local hour of the daily check a new certificate starts with. The check runs
+  # every minute and each certificate carries its own schedule.
   check_hour: 3
   # Permission of privkey.pem, in octal. 0640 plus a shared group is needed only
   # when a different user reads the files.

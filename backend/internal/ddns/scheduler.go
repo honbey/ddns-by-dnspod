@@ -14,10 +14,8 @@ import (
 	"ddns-by-dnspod/internal/store"
 )
 
-// defaultCron is the default schedule
 const defaultCron = "*/5 * * * *"
 
-// taskTimeout is the timeout of a single task run
 const taskTimeout = 2 * time.Minute
 
 // Scheduler manages the cron scheduling of DDNS tasks
@@ -27,8 +25,7 @@ type Scheduler struct {
 	cron    *cron.Cron
 	enabled bool
 	mu      sync.Mutex
-	// One entry per distinct schedule, not per task: a tick runs every task
-	// that shares it, so they can share one probe and one record listing.
+	// One entry per distinct schedule, not per task.
 	entryIDs  []cron.EntryID
 	taskCount int
 }
@@ -83,10 +80,7 @@ func (s *Scheduler) Reload() error {
 		return fmt.Errorf("load DDNS tasks: %w", err)
 	}
 
-	// Tasks that share a schedule are dispatched by a single entry. They would
-	// otherwise be independent goroutines on the same tick, each probing the
-	// public address and each listing the same domain's records, which is pure
-	// waste when one host keeps a dozen subdomains up to date.
+	// One dispatch per schedule shares a single probe and record listing.
 	bySpec := make(map[string][]uint)
 	var specs []string
 	for i := range tasks {
@@ -129,7 +123,7 @@ func (s *Scheduler) Reload() error {
 }
 
 // RunNow triggers a task manually and returns the result synchronously
-func (s *Scheduler) RunNow(id uint) (*Result, error) {
+func (s *Scheduler) RunNow(id uint) (*TaskRun, error) {
 	var task model.DDNSTask
 	if err := s.store.DB().First(&task, id).Error; err != nil {
 		return nil, fmt.Errorf("task not found (id=%d): %w", id, err)

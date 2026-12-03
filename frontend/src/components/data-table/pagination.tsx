@@ -42,8 +42,7 @@ export function DataTablePagination<TData>({
   // describes the list. A client-side table holds what it loaded, and filtering
   // shrinks that set - the page count follows it, so the row count must too.
   const rowCount = table.options.manualPagination === true ? (totalRows ?? viewRows) : viewRows
-  const pageLabel =
-    rowCount === 1 ? t('table.totalRowsOne') : t('table.totalRows', { total: rowCount })
+  const pageLabel = t('table.totalRows', { count: rowCount })
 
   // The input follows the table until someone types in it.
   const [pageInput, setPageInput] = useState(String(currentPage))
@@ -112,6 +111,7 @@ export function DataTablePagination<TData>({
           </Button>
 
           <Input
+            name='page'
             type='text'
             inputMode='numeric'
             value={pageInput}

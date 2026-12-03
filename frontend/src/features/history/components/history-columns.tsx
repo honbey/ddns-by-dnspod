@@ -1,15 +1,17 @@
 import { type ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, CirclePause, TriangleAlert } from 'lucide-react'
+import { ArrowRight, TriangleAlert } from 'lucide-react'
 import { type HistoryEntry } from '@/lib/types'
-import { formatDuration, formatTime, statusVariant } from '@/lib/format'
+import { formatDuration, formatTime } from '@/lib/format'
+import { describeRunMessage } from '@/lib/describe-run-message'
 import { Badge } from '@/components/ui/badge'
 import { DataTableColumnHeader } from '@/components/data-table'
+import { StatusBadge } from '@/components/data-table/status-badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 /** The host a change belongs to; an apex has no subdomain to show. */
 export function hostOf(entry: HistoryEntry): string {
-  return entry.sub_domain ? `${entry.sub_domain}.${entry.domain}` : entry.domain
+  return entry.host ? `${entry.host}.${entry.domain}` : entry.domain
 }
 
 /** The pair as text, so a message that just repeats it can be spotted and dropped. */
@@ -35,7 +37,10 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
         <DataTableColumnHeader column={column} title={t('history.timeColumn')} />
       ),
       cell: ({ row }) => (
-        <span className='block max-w-40 truncate text-sm'>
+        <span
+          className='block max-w-40 truncate text-sm'
+          title={formatTime(row.original.created_at)}
+        >
           {formatTime(row.original.created_at)}
         </span>
       ),
@@ -44,21 +49,23 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
     {
       id: 'host',
       accessorFn: hostOf,
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('history.hostColumn')} />
-      ),
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.host')} />,
       cell: ({ row }) => {
         const entry = row.original
         // The detail is a hover away rather than a column: most rows have
         // nothing to say, and an empty column is all padding.
         const message = entry.message?.trim()
         const detail =
-          !message || message === changeOf(entry) || entry.status === 'OK' ? null : message
+          !message || message === changeOf(entry) || entry.result === 'OK'
+            ? null
+            : describeRunMessage(t, message)
         return (
           <div className='min-w-0'>
             <div className='flex items-center gap-1.5'>
-              <span className='truncate font-medium'>{hostOf(entry)}</span>
-              {detail && entry.status === 'FAIL' ? (
+              <span className='truncate font-medium' title={hostOf(entry)}>
+                {hostOf(entry)}
+              </span>
+              {detail && entry.result === 'FAIL' ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     {/* A button, because the icon on its own cannot be focused:
@@ -68,30 +75,10 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
                       className='shrink-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none'
                     >
                       <TriangleAlert aria-hidden='true' className='size-3.5 text-destructive' />
-                      <span className='sr-only'>
-                        {t('ui.whyFailed')}
-                        {detail}
-                      </span>
+                      <span className='sr-only'>{t('ui.whyFailed', { reason: detail })}</span>
                     </button>
                   </TooltipTrigger>
                   <TooltipContent className='max-w-md break-words'>{detail}</TooltipContent>
-                </Tooltip>
-              ) : null}
-              {detail && entry.status === 'SKIP' ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type='button'
-                      className='shrink-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none'
-                    >
-                      <CirclePause aria-hidden='true' className='text-muted-foreground size-3.5' />
-                      <span className='sr-only'>
-                        {t('ui.whySkipped')}
-                        {detail}
-                      </span>
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{detail}</TooltipContent>
                 </Tooltip>
               ) : null}
             </div>
@@ -104,9 +91,7 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
       id: 'record_type',
       accessorFn: (entry) => entry.record_type,
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('history.typeColumn')} />
-      ),
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.type')} />,
       cell: ({ row }) => (
         <Badge variant='outline' className='font-mono'>
           {row.original.record_type}
@@ -118,7 +103,7 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
       id: 'domain',
       accessorFn: (entry) => entry.domain,
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      header: () => <div className='text-sm font-medium'>{t('history.domainColumn')}</div>,
+      header: () => <div className='text-sm font-medium'>{t('ui.domain')}</div>,
       cell: ({ row }) => <span>{row.original.domain}</span>,
     },
     {
@@ -129,27 +114,31 @@ export function useHistoryColumns(): ColumnDef<HistoryEntry>[] {
           className='flex items-center gap-1 font-mono text-xs'
           title={
             row.original.duration_sec != null
-              ? `previous address lasted ${formatDuration(row.original.duration_sec)}`
+              ? t('history.previousLifetime', {
+                  duration: formatDuration(row.original.duration_sec),
+                })
               : undefined
           }
         >
-          <span className='text-muted-foreground truncate'>{row.original.old_ip || '-'}</span>
+          <span className='text-muted-foreground truncate' title={row.original.old_ip || undefined}>
+            {row.original.old_ip || '-'}
+          </span>
           <ArrowRight aria-hidden='true' className='size-3 shrink-0' />
-          <span className='truncate'>{row.original.new_ip || '-'}</span>
+          <span className='truncate' title={row.original.new_ip || undefined}>
+            {row.original.new_ip || '-'}
+          </span>
         </div>
       ),
       enableSorting: false,
     },
     {
-      id: 'status',
-      accessorFn: (entry) => entry.status,
+      id: 'result',
+      accessorFn: (entry) => entry.result,
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('history.resultColumn')} />
       ),
-      cell: ({ row }) => (
-        <Badge variant={statusVariant(row.original.status)}>{row.original.status}</Badge>
-      ),
+      cell: ({ row }) => <StatusBadge status={row.original.result} />,
       meta: { className: 'w-24' },
     },
   ]

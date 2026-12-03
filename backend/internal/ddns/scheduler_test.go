@@ -18,11 +18,11 @@ import (
 // the domain and the address family, so those three decide the buckets.
 func TestGroupTasksBucketsByAccountDomainAndFamily(t *testing.T) {
 	tasks := []*model.DDNSTask{
-		{ID: 1, AccountID: 1, Domain: "example.com", RecordType: "A", SubDomain: "a"},
-		{ID: 2, AccountID: 1, Domain: "example.com", RecordType: "A", SubDomain: "b"},
-		{ID: 3, AccountID: 1, Domain: "example.com", RecordType: "AAAA", SubDomain: "a"},
-		{ID: 4, AccountID: 2, Domain: "example.com", RecordType: "A", SubDomain: "a"},
-		{ID: 5, AccountID: 1, Domain: "other.com", RecordType: "A", SubDomain: "a"},
+		{ID: 1, AccountID: 1, Domain: "example.com", RecordType: "A", Hosts: model.HostList{"a"}},
+		{ID: 2, AccountID: 1, Domain: "example.com", RecordType: "A", Hosts: model.HostList{"b"}},
+		{ID: 3, AccountID: 1, Domain: "example.com", RecordType: "AAAA", Hosts: model.HostList{"a"}},
+		{ID: 4, AccountID: 2, Domain: "example.com", RecordType: "A", Hosts: model.HostList{"a"}},
+		{ID: 5, AccountID: 1, Domain: "other.com", RecordType: "A", Hosts: model.HostList{"a"}},
 	}
 
 	groups := groupTasks(tasks)
@@ -84,7 +84,7 @@ func TestRunGroupProbesOnceForTheWholeGroup(t *testing.T) {
 		task := model.DDNSTask{
 			AccountID:  account.ID,
 			Domain:     "example.com",
-			SubDomain:  sub,
+			Hosts:      model.HostList{sub},
 			RecordType: "A",
 			RecordLine: "默认",
 		}
@@ -109,8 +109,8 @@ func TestRunGroupProbesOnceForTheWholeGroup(t *testing.T) {
 		t.Fatalf("results = %d, want one per task (%d)", len(results), len(tasks))
 	}
 	for i, r := range results {
-		if r.Status != model.StatusFAIL {
-			t.Errorf("task %d: status = %q, want FAIL: the group shares one probe, so all fail together", i, r.Status)
+		if r.Result != model.StatusFAIL {
+			t.Errorf("task %d: status = %q, want FAIL: the group shares one probe, so all fail together", i, r.Result)
 		}
 	}
 }
@@ -157,7 +157,7 @@ func TestReloadKeepsTheScheduleWhenTheReadFails(t *testing.T) {
 	task := model.DDNSTask{
 		AccountID:  account.ID,
 		Domain:     "example.com",
-		SubDomain:  "a",
+		Hosts:      model.HostList{"a"},
 		RecordType: "A",
 		CronExpr:   "*/5 * * * *",
 		Enabled:    true,

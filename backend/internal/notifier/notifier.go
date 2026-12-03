@@ -35,14 +35,17 @@ const drainLimit = 1 << 16
 // channel is user input and a header is written to the wire verbatim.
 var headerReplacer = strings.NewReplacer("\r", "", "\n", " ")
 
-// reservedHeaders are the names a channel may not set, because the sender sets
-// them itself: overriding one of them changes what the request is.
+// reservedHeaders are the names a channel may not set: the sender sets them
+// itself, or they describe the request rather than the notification.
 var reservedHeaders = map[string]bool{
-	"authorization": true,
-	"content-type":  true,
-	"title":         true,
-	"priority":      true,
-	"tags":          true,
+	"authorization":     true,
+	"content-type":      true,
+	"content-length":    true,
+	"host":              true,
+	"title":             true,
+	"priority":          true,
+	"tags":              true,
+	"transfer-encoding": true,
 }
 
 // Record is one row of a message that covers more than one change.
@@ -60,12 +63,14 @@ type Message struct {
 	Title      string
 	Content    string
 	Status     string
+	Event      string
 	Domain     string
 	SubDomain  string
 	RecordType string
 	OldIP      string
 	NewIP      string
 	TaskName   string
+	Tags       string
 	Time       string
 	// Records carries every row this message covers. The fields above mirror
 	// the first one, so a template written for a single record keeps
@@ -73,40 +78,38 @@ type Message struct {
 	Records []Record
 }
 
-// NtfyConfig holds ntfy channel settings
+// NtfyConfig holds the transport settings of an ntfy channel. The message
+// itself - title, body, tags, extra headers - belongs to a binding.
 type NtfyConfig struct {
 	Server        string `json:"server"`
 	Topic         string `json:"topic"`
 	Username      string `json:"username"`
 	Password      string `json:"password"`
 	Priority      int    `json:"priority"`
-	Tags          string `json:"tags"`
 	SkipTLSVerify bool   `json:"skip_tls_verify"`
-	// TitleTemplate and BodyTemplate are Go templates over Message. Empty means
-	// the built-in wording, which is what most channels should stay on: the
-	// template exists so an ntfy topic can match a house style, not to become a
-	// second webhook.
-	TitleTemplate string `json:"title_template"`
-	BodyTemplate  string `json:"body_template"`
-	// Headers carries extra headers for the publish request. The headers ntfy
-	// itself gives meaning to - Title, Priority, Tags - and the transport ones
-	// stay under the channel's own fields, so a custom entry cannot quietly
-	// change the priority or replace the credentials.
-	Headers map[string]string `json:"headers"`
 }
 
-// WebhookConfig holds generic webhook channel settings.
-// Body is rendered as a Go template; the variables are the Message fields.
+// WebhookConfig holds the transport settings of a generic webhook channel.
 type WebhookConfig struct {
-	URL           string            `json:"url"`
-	Method        string            `json:"method"`
-	Headers       map[string]string `json:"headers"`
-	Body          string            `json:"body"`
-	SkipTLSVerify bool              `json:"skip_tls_verify"`
+	URL           string `json:"url"`
+	Method        string `json:"method"`
+	SkipTLSVerify bool   `json:"skip_tls_verify"`
+}
+
+// Extras is what one binding adds to the message: a rendered body, a subject
+// override, tags and headers. An empty field means "use the message's own".
+type Extras struct {
+	Body    string
+	Title   string
+	Tags    string
+	Headers map[string]string
 }
 
 // topicRe is what an ntfy topic may consist of.
 var topicRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// headerNameRe is the HTTP token grammar a custom header name must follow.
+var headerNameRe = regexp.MustCompile("^[\\w!#$%&'*+.^`|~-]+$")
 
 // Decryptor decrypts channel passwords stored encrypted.
 // Implemented by store.Encryptor; nil means passwords are stored as plain text.
@@ -177,7 +180,7 @@ func (s *Sender) resolveSecret(value string) (string, error) {
 }
 
 // SendNtfy sends an ntfy notification
-func (s *Sender) SendNtfy(cfg NtfyConfig, msg Message) error {
+func (s *Sender) SendNtfy(cfg NtfyConfig, msg Message, extra Extras) error {
 	if cfg.Server == "" || cfg.Topic == "" {
 		return fmt.Errorf("incomplete ntfy config: server and topic are required")
 	}
@@ -198,24 +201,16 @@ func (s *Sender) SendNtfy(cfg NtfyConfig, msg Message) error {
 
 	client := s.pick(cfg.SkipTLSVerify)
 
-	// Templates render over the same Message the webhook gets. A title cannot
+	// The body and title come from the binding when it set them. A title cannot
 	// carry a line break - it goes out as a header - so CR/LF is squashed rather
 	// than trusted, which also closes a header-injection hole.
 	title := msg.Title
-	if cfg.TitleTemplate != "" {
-		rendered, err := renderTemplate("ntfy title", cfg.TitleTemplate, msg)
-		if err != nil {
-			return err
-		}
-		title = strings.NewReplacer("\r", "", "\n", " ").Replace(rendered)
+	if extra.Title != "" {
+		title = strings.NewReplacer("\r", "", "\n", " ").Replace(extra.Title)
 	}
 	body := msg.Content
-	if cfg.BodyTemplate != "" {
-		rendered, err := renderTemplate("ntfy body", cfg.BodyTemplate, msg)
-		if err != nil {
-			return err
-		}
-		body = rendered
+	if extra.Body != "" {
+		body = extra.Body
 	}
 
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewBufferString(body))
@@ -229,8 +224,8 @@ func (s *Sender) SendNtfy(cfg NtfyConfig, msg Message) error {
 	if cfg.Priority > 0 {
 		req.Header.Set("Priority", fmt.Sprintf("%d", cfg.Priority))
 	}
-	// Tags goes out as a header too, so it is cleaned like the custom ones
-	if tags := strings.TrimSpace(cfg.Tags); tags != "" {
+	// Tags go out as a header too, so they are cleaned like the custom ones.
+	if tags := strings.TrimSpace(extra.Tags); tags != "" {
 		req.Header.Set("Tags", headerReplacer.Replace(tags))
 	}
 	// Self-hosted setups that only set a password (an ntfy token, say) still need Basic Auth
@@ -243,10 +238,10 @@ func (s *Sender) SendNtfy(cfg NtfyConfig, msg Message) error {
 	}
 
 	// Custom headers go out last, with CR/LF squashed in name and value alike -
-	// a stored channel is user input, and a header value is written verbatim to
+	// a stored binding is user input, and a header value is written verbatim to
 	// the wire. Reserved names are skipped: they are the fields set above.
-	names := make([]string, 0, len(cfg.Headers))
-	for name := range cfg.Headers {
+	names := make([]string, 0, len(extra.Headers))
+	for name := range extra.Headers {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -255,7 +250,7 @@ func (s *Sender) SendNtfy(cfg NtfyConfig, msg Message) error {
 		if header == "" || reservedHeaders[strings.ToLower(header)] {
 			continue
 		}
-		req.Header.Set(header, headerReplacer.Replace(cfg.Headers[name]))
+		req.Header.Set(header, headerReplacer.Replace(extra.Headers[name]))
 	}
 
 	resp, err := client.Do(req)
@@ -282,7 +277,7 @@ func (s *Sender) SendNtfy(cfg NtfyConfig, msg Message) error {
 // the error message. Reaching internal services by way of a notification channel
 // is not a use case worth keeping, which is why the allow list is server
 // configuration and not part of a channel.
-func (s *Sender) SendWebhook(cfg WebhookConfig, msg Message) error {
+func (s *Sender) SendWebhook(cfg WebhookConfig, msg Message, extra Extras) error {
 	if cfg.URL == "" {
 		return fmt.Errorf("incomplete webhook config: url is required")
 	}
@@ -290,7 +285,7 @@ func (s *Sender) SendWebhook(cfg WebhookConfig, msg Message) error {
 		return err
 	}
 
-	body, err := renderBody(cfg.Body, msg)
+	body, err := renderBody(extra.Body, msg)
 	if err != nil {
 		return err
 	}
@@ -306,13 +301,13 @@ func (s *Sender) SendWebhook(cfg WebhookConfig, msg Message) error {
 	if err != nil {
 		return err
 	}
-	// A header name or value is written to the wire verbatim, and the config is
+	// A header name or value is written to the wire verbatim, and the binding is
 	// user input, so CR/LF is squashed here as well as on the ntfy path.
 	//
 	// The reserved names are skipped here as they are on the ntfy path: a custom
 	// entry that replaces Authorization or Content-Type changes what this request
 	// is, and neither is something a channel should be able to set.
-	for k, v := range cfg.Headers {
+	for k, v := range extra.Headers {
 		name := strings.TrimSpace(headerReplacer.Replace(k))
 		if name == "" || reservedHeaders[strings.ToLower(name)] {
 			continue
@@ -344,23 +339,63 @@ func drainAndClose(body io.ReadCloser) {
 }
 
 // Dispatch routes a notification by channel type, shared by the executor and the test endpoint
-func (s *Sender) Dispatch(chType, configJSON string, msg Message) error {
+func (s *Sender) Dispatch(chType, configJSON string, msg Message, extra Extras) error {
 	switch chType {
 	case model.ChannelNtfy:
 		var cfg NtfyConfig
 		if err := unmarshalConfig(configJSON, &cfg); err != nil {
 			return err
 		}
-		return s.SendNtfy(cfg, msg)
+		return s.SendNtfy(cfg, msg, extra)
 	case model.ChannelWebhook:
 		var cfg WebhookConfig
 		if err := unmarshalConfig(configJSON, &cfg); err != nil {
 			return err
 		}
-		return s.SendWebhook(cfg, msg)
+		return s.SendWebhook(cfg, msg, extra)
 	default:
 		return fmt.Errorf("unknown channel type: %s", chType)
 	}
+}
+
+// ValidateHeaders checks the names and values one binding may send. It is run
+// when a binding is saved as well as when it is sent: a header that will be
+// dropped silently is a setting someone believes is in effect.
+func ValidateHeaders(headers map[string]string) error {
+	for name, value := range headers {
+		clean := strings.TrimSpace(name)
+		if clean == "" {
+			return fmt.Errorf("header name is required")
+		}
+		if !headerNameRe.MatchString(clean) {
+			return fmt.Errorf("invalid header name %q", clean)
+		}
+		if reservedHeaders[strings.ToLower(clean)] {
+			return fmt.Errorf("header %q is reserved", clean)
+		}
+		if strings.ContainsAny(value, "\r\n") {
+			return fmt.Errorf("header %q must not contain line breaks", clean)
+		}
+	}
+	return nil
+}
+
+// ValidateBodyTemplate checks the syntax of a template before it is stored, so
+// a save fails rather than every later send.
+func ValidateBodyTemplate(body string) error {
+	if strings.TrimSpace(body) == "" {
+		return nil
+	}
+	if _, err := template.New("notify body").Funcs(templateFuncs).Parse(body); err != nil {
+		return fmt.Errorf("parse body template: %w", err)
+	}
+	return nil
+}
+
+// Render renders one template over a message. The caller decides what an empty
+// template means: the built-in content on ntfy, the default JSON on webhook.
+func Render(tpl string, msg Message) (string, error) {
+	return renderTemplate("notify body", tpl, msg)
 }
 
 // unmarshalConfig parses channel config, treating an empty string as an empty object
@@ -411,11 +446,13 @@ func renderBody(tpl string, msg Message) (string, error) {
 			"title":      msg.Title,
 			"content":    msg.Content,
 			"status":     msg.Status,
+			"event":      msg.Event,
 			"domain":     msg.Domain,
 			"sub_domain": msg.SubDomain,
 			"type":       msg.RecordType,
 			"old_ip":     msg.OldIP,
 			"new_ip":     msg.NewIP,
+			"tags":       msg.Tags,
 			"records":    msg.Records,
 		}
 		encoded, err := json.Marshal(payload)
@@ -559,7 +596,7 @@ func isRestricted(ip net.IP) bool {
 		cgnatRange.Contains(ip)
 }
 
-// checkAddress reports whether a single address may be reached.
+// checkAddress refuses an address a channel may not reach unless allowed.
 //
 // Public addresses always pass. Restricted ones need a matching entry in
 // allowed, which comes from notifier.allow_private; without one, nothing

@@ -12,7 +12,7 @@ func taskPayload(overrides map[string]any) map[string]any {
 	body := map[string]any{
 		"account_id":       0, // default account
 		"domain":           "example.com",
-		"sub_domain":       "ddns",
+		"hosts":            []string{"ddns"},
 		"record_type":      "A",
 		"record_line":      "默认",
 		"cron_expr":        "*/5 * * * *",
@@ -67,15 +67,15 @@ func TestCreateTaskRejectsMalformedHostNames(t *testing.T) {
 	cases := []struct {
 		name  string
 		field string
-		value string
+		value any
 	}{
 		{"script tag in domain", "domain", "<script>alert(1)</script>.com"},
 		{"event handler in domain", "domain", "<img src=x onerror=alert(1)>.com"},
 		{"newline in domain", "domain", "example\n.com"},
 		{"space in domain", "domain", "exa mple.com"},
-		{"script tag in subdomain", "sub_domain", "<script>alert(1)</script>"},
-		{"quote in subdomain", "sub_domain", `a"onmouseover="alert(1)`},
-		{"newline in subdomain", "sub_domain", "a\nb"},
+		{"script tag in host", "hosts", []string{"<script>alert(1)</script>"}},
+		{"quote in host", "hosts", []string{`a"onmouseover="alert(1)`}},
+		{"newline in host", "hosts", []string{"a\nb"}},
 	}
 
 	for _, tc := range cases {
@@ -149,15 +149,13 @@ func TestUpdateTaskReturnsTheFreshRow(t *testing.T) {
 	}
 }
 
-// The form says an empty host is the apex, and the editor has always stored it
-// that way. Create used to validate before normalising, so the documented way
-// to ask for the apex was the one way that could not be sent.
-func TestCreateTaskTreatsAnEmptyHostAsTheApex(t *testing.T) {
+// A task owns every host in its list, so a create stores the whole set once.
+func TestCreateTaskStoresEveryHost(t *testing.T) {
 	srv, cfg := newTestServer(t)
 	newTestAccount(t, srv)
 
 	rec := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", taskPayload(map[string]any{
-		"sub_domain": "",
+		"hosts": []string{"@", "www", "git"},
 	}))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want 201, got %d (%s)", rec.Code, rec.Body.String())
@@ -167,8 +165,30 @@ func TestCreateTaskTreatsAnEmptyHostAsTheApex(t *testing.T) {
 	if err := srv.store.DB().First(&stored).Error; err != nil {
 		t.Fatalf("load the created task: %v", err)
 	}
-	if stored.SubDomain != "@" {
-		t.Fatalf("sub_domain = %q, want @", stored.SubDomain)
+	if len(stored.Hosts) != 3 || stored.Hosts[0] != "@" || stored.Hosts[2] != "git" {
+		t.Fatalf("hosts = %v, want @, www, git", stored.Hosts)
+	}
+}
+
+// The apex is still spelled @ in the stored row, whichever way the form sends
+// an empty host.
+func TestCreateTaskTreatsAnEmptyHostAsTheApex(t *testing.T) {
+	srv, cfg := newTestServer(t)
+	newTestAccount(t, srv)
+
+	rec := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", taskPayload(map[string]any{
+		"hosts": []string{""},
+	}))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("want 201, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	var stored model.DDNSTask
+	if err := srv.store.DB().First(&stored).Error; err != nil {
+		t.Fatalf("load the created task: %v", err)
+	}
+	if len(stored.Hosts) != 1 || stored.Hosts[0] != "@" {
+		t.Fatalf("hosts = %v, want @", stored.Hosts)
 	}
 }
 
@@ -195,7 +215,7 @@ func TestCreateTaskRefusesANonPositiveTTL(t *testing.T) {
 		rec := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", map[string]any{
 			"account_id": account.Data.ID,
 			"domain":     "example.com",
-			"sub_domain": "ttl" + itoa(uint(i)),
+			"hosts":      []string{"ttl" + itoa(uint(i))},
 			"ttl":        ttl,
 		})
 		if rec.Code != http.StatusCreated {
@@ -259,10 +279,10 @@ func TestCreateTaskDuplicateKeyBoundaries(t *testing.T) {
 	create := func(overrides map[string]any) int {
 		return do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", taskPayload(overrides)).Code
 	}
-	if got := create(map[string]any{"sub_domain": ""}); got != http.StatusCreated {
+	if got := create(map[string]any{"hosts": []string{""}}); got != http.StatusCreated {
 		t.Fatalf("empty host: want 201, got %d", got)
 	}
-	if got := create(map[string]any{"sub_domain": "@"}); got != http.StatusConflict {
+	if got := create(map[string]any{"hosts": []string{"@"}}); got != http.StatusConflict {
 		t.Fatalf("apex after empty host: want 409, got %d", got)
 	}
 	if got := create(map[string]any{"record_line": "电信"}); got != http.StatusCreated {
@@ -273,12 +293,38 @@ func TestCreateTaskDuplicateKeyBoundaries(t *testing.T) {
 	}
 }
 
+// One overlapping host is enough to refuse the whole set: two tasks walking the
+// same record would fight over it.
+func TestCreateTaskRejectsAnyOverlappingHost(t *testing.T) {
+	srv, cfg := newTestServer(t)
+	newTestAccount(t, srv)
+
+	first := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", taskPayload(map[string]any{
+		"hosts": []string{"b", "c"},
+	}))
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first task: want 201, got %d (%s)", first.Code, first.Body.String())
+	}
+	overlap := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", taskPayload(map[string]any{
+		"hosts": []string{"d", "c"},
+	}))
+	if overlap.Code != http.StatusConflict {
+		t.Fatalf("overlapping host: want 409, got %d (%s)", overlap.Code, overlap.Body.String())
+	}
+	disjoint := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", taskPayload(map[string]any{
+		"hosts": []string{"d", "e"},
+	}))
+	if disjoint.Code != http.StatusCreated {
+		t.Fatalf("disjoint hosts: want 201, got %d (%s)", disjoint.Code, disjoint.Body.String())
+	}
+}
+
 func TestUpdateTaskRejectsADuplicateButAcceptsItself(t *testing.T) {
 	srv, cfg := newTestServer(t)
 	newTestAccount(t, srv)
 
 	created := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", taskPayload(map[string]any{
-		"sub_domain": "b",
+		"hosts": []string{"b"},
 	}))
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create b: want 201, got %d (%s)", created.Code, created.Body.String())
@@ -296,7 +342,7 @@ func TestUpdateTaskRejectsADuplicateButAcceptsItself(t *testing.T) {
 	}
 
 	self := do(t, srv, cfg, http.MethodPut, path, taskPayload(map[string]any{
-		"sub_domain": "b", "cron_expr": "*/10 * * * *",
+		"hosts": []string{"b"}, "cron_expr": "*/10 * * * *",
 	}))
 	if self.Code != http.StatusOK {
 		t.Fatalf("updating only the schedule: want 200, got %d (%s)", self.Code, self.Body.String())
@@ -308,53 +354,21 @@ func TestUpdateTaskRejectsADuplicateButAcceptsItself(t *testing.T) {
 	}
 }
 
-func batchPayload(subDomains []string) map[string]any {
-	return map[string]any{
-		"account_id":  0,
-		"domain":      "example.com",
-		"sub_domains": subDomains,
-		"record_type": "A",
-		"cron_expr":   "*/5 * * * *",
-	}
-}
-
-// A batch is judged as a whole: an existing host and a host repeated inside
-// the same request are both skipped, and the rest still get created.
-func TestBatchCreateTasksSkipsExistingAndRepeatedHosts(t *testing.T) {
+// The old batch endpoint is gone; a whole host set is now one task.
+func TestTaskBatchEndpointIsGone(t *testing.T) {
 	srv, cfg := newTestServer(t)
 	newTestAccount(t, srv)
 
-	if got := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", taskPayload(map[string]any{
-		"sub_domain": "b",
-	})).Code; got != http.StatusCreated {
-		t.Fatalf("seed b: want 201, got %d", got)
-	}
-
-	rec := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks/batch",
-		batchPayload([]string{"a", "b", "a", "@"}))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("batch: want 200, got %d (%s)", rec.Code, rec.Body.String())
-	}
-	var body struct {
-		Data taskBatchResult `json:"data"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if body.Data.Created != 2 || body.Data.Skipped != 2 || len(body.Data.TaskIDs) != 2 {
-		t.Fatalf("got created=%d skipped=%d ids=%v, want 2/2/2",
-			body.Data.Created, body.Data.Skipped, body.Data.TaskIDs)
-	}
-	var count int64
-	if err := srv.store.DB().Model(&model.DDNSTask{}).Count(&count).Error; err != nil {
-		t.Fatalf("count: %v", err)
-	}
-	if count != 3 {
-		t.Fatalf("want 3 rows after the batch, got %d", count)
+	rec := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks/batch", map[string]any{
+		"domain":      "example.com",
+		"sub_domains": []string{"a", "b"},
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("batch endpoint: want 404, got %d (%s)", rec.Code, rec.Body.String())
 	}
 }
 
-func TestBatchCreateTasksRefusesOversizedAndMalformedInput(t *testing.T) {
+func TestCreateTaskRefusesAnUnusableHostList(t *testing.T) {
 	srv, cfg := newTestServer(t)
 	newTestAccount(t, srv)
 
@@ -362,22 +376,28 @@ func TestBatchCreateTasksRefusesOversizedAndMalformedInput(t *testing.T) {
 	for i := range many {
 		many[i] = "h" + itoa(uint(i))
 	}
-	if got := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks/batch", batchPayload(many)).Code; got != http.StatusBadRequest {
-		t.Fatalf("101 hosts: want 400, got %d", got)
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{name: "no hosts", body: taskPayload(map[string]any{"hosts": []string{}})},
+		{name: "too many", body: taskPayload(map[string]any{"hosts": many})},
+		{name: "malformed", body: taskPayload(map[string]any{"hosts": []string{"a b"}})},
 	}
-	if got := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks/batch",
-		batchPayload([]string{"a b"})).Code; got != http.StatusBadRequest {
-		t.Fatalf("host with a space: want 400, got %d", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks", tc.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("want 400, got %d (%s)", rec.Code, rec.Body.String())
+			}
+		})
 	}
-	if got := do(t, srv, cfg, http.MethodPost, "/api/ddns/tasks/batch",
-		batchPayload(nil)).Code; got != http.StatusBadRequest {
-		t.Fatalf("empty host list: want 400, got %d", got)
-	}
+
 	var count int64
 	if err := srv.store.DB().Model(&model.DDNSTask{}).Count(&count).Error; err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	if count != 0 {
-		t.Fatalf("a rejected batch stored %d rows", count)
+		t.Fatalf("a rejected task stored %d rows", count)
 	}
 }

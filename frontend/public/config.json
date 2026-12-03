@@ -3,6 +3,7 @@
   "apiBaseUrl": "/api",
   "authRequired": true,
   "acmeEnabled": true,
+  "repoUrl": "",
   "oidc": {
     "issuer": "https://auth.example.com",
     "clientId": "ddns-by-dnspod",

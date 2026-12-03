@@ -6,13 +6,9 @@ import (
 	"testing"
 )
 
-// Detection sources come from the configuration only, so a fixture without any
-// looks broken to Validate() and would drown the auth assertions in noise.
+// withSources keeps the fixtures readable: the address pool moved out of the
+// configuration, so a fixture no longer has to fake one.
 func withSources(cfg *Config) *Config {
-	cfg.IPDetect = IPDetectConfig{
-		V4: []string{"https://example.com/ip"},
-		V6: []string{"https://example.com/ip"},
-	}
 	return cfg
 }
 
@@ -104,41 +100,6 @@ func TestValidateWarnsAboutTheCertificateKeyMode(t *testing.T) {
 				}
 			}
 			t.Fatalf("warnings = %v, want one about %q", warnings, tc.want)
-		})
-	}
-}
-
-// No address pool is built into the code any more, so an empty one is a broken
-// deployment rather than a request for the defaults.
-func TestValidateWarnsWhenADetectionPoolIsEmpty(t *testing.T) {
-	cases := []struct {
-		name     string
-		ipDetect IPDetectConfig
-		want     int
-	}{
-		{name: "both families empty", ipDetect: IPDetectConfig{}, want: 2},
-		{name: "v4 only", ipDetect: IPDetectConfig{V4: []string{"https://example.com/ip"}}, want: 1},
-		{
-			name:     "v4 from a JSON source only",
-			ipDetect: IPDetectConfig{V4JSON: []IPEndpoint{{URL: "https://example.com/ip"}}},
-			want:     1,
-		},
-		{
-			name:     "both families configured",
-			ipDetect: IPDetectConfig{V4: []string{"a"}, V6: []string{"b"}},
-			want:     0,
-		},
-	}
-
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			cfg := &Config{
-				OIDC:     completeOIDC(),
-				IPDetect: c.ipDetect,
-			}
-			if got := len(cfg.Validate()); got != c.want {
-				t.Fatalf("warnings = %d, want %d: %v", got, c.want, cfg.Validate())
-			}
 		})
 	}
 }

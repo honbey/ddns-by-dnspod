@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
@@ -6,14 +6,16 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
 import { Loader2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { listAccounts } from '@/features/accounts/api'
 import { listDomains } from '@/features/domains/api'
 import { listRecordLines } from '@/features/records/api'
 import { type TaskInput } from '@/features/tasks/api'
-import { cronPresets, describeCron, isValidCron, RECORD_TYPES, TTL_OPTIONS } from '@/lib/cron'
-import { MAX_BATCH_ITEMS } from '@/lib/limits'
+import { describeCron, isValidCron, RECORD_TYPES, taskCronPresets, TTL_OPTIONS } from '@/lib/cron'
+import { fitsTaskHosts, MAX_TASK_HOSTS } from '@/lib/limits'
 import { type DDNSTask } from '@/lib/types'
-import { fitsSubDomainBatch } from '../subdomains'
+import { parseHosts } from '../hosts'
+import { FieldHelp } from '@/components/field-help'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -41,26 +43,30 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { NotificationBindingsField } from '@/features/notifications/components/notification-bindings-field'
+import {
+  bindingsFrom,
+  bindingsToInput,
+  validateBindings,
+  type BindingValue,
+} from '@/features/notifications/components/binding-types'
 
 /** Checked field by field in lib/cron, the way the scheduler reads it. */
 
 /**
  * Built per render so the validation messages are translated too.
  */
-function taskSchema(t: TFunction, multiple: boolean) {
+function taskSchema(t: TFunction) {
   return z.object({
-    account_id: z.number().int().positive(t('tasks.accountRequired')),
-    domain: z.string().trim().min(1, t('tasks.domainRequired')),
-    // Editing one row has one host; adding can take a space or comma separated
-    // list, but only up to the same cap the batch endpoint enforces.
-    sub_domain: multiple
-      ? z
-          .string()
-          .trim()
-          .refine(fitsSubDomainBatch, {
-            message: t('tasks.tooManySubdomains', { max: MAX_BATCH_ITEMS }),
-          })
-      : z.string().trim(),
+    account_id: z.number().int().positive(t('common.selectAccount')),
+    domain: z.string().trim().min(1, t('common.domainRequired')),
+    // One task owns every host typed here; the server enforces the same cap.
+    hosts: z
+      .string()
+      .trim()
+      .refine((value) => fitsTaskHosts(parseHosts(value).length), {
+        message: t('tasks.tooManyHosts', { max: MAX_TASK_HOSTS }),
+      }),
     record_type: z.enum(RECORD_TYPES),
     record_line: z.string(),
     ttl: z.number().int().positive(),
@@ -79,7 +85,7 @@ type FormValues = z.infer<ReturnType<typeof taskSchema>>
 const EMPTY: FormValues = {
   account_id: 0,
   domain: '',
-  sub_domain: '',
+  hosts: '',
   record_type: 'A',
   record_line: '',
   ttl: 600,
@@ -93,7 +99,7 @@ function valuesFor(task: DDNSTask | null): FormValues {
   return {
     account_id: task.account_id,
     domain: task.domain,
-    sub_domain: task.sub_domain,
+    hosts: task.hosts.join(' '),
     record_type: (RECORD_TYPES as readonly string[]).includes(task.record_type)
       ? (task.record_type as FormValues['record_type'])
       : 'A',
@@ -123,13 +129,18 @@ type TaskDialogProps = {
  */
 export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskDialogProps) {
   const { t } = useTranslation()
+  const [bindings, setBindings] = useState<BindingValue[]>([])
+  const schema = useMemo(() => taskSchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(taskSchema(t, task === null)),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY,
   })
 
   useEffect(() => {
-    if (open) form.reset(valuesFor(task))
+    if (open) {
+      form.reset(valuesFor(task))
+      setBindings(bindingsFrom(task?.notifications ?? []))
+    }
   }, [open, task, form])
 
   const domain = form.watch('domain')
@@ -160,24 +171,30 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
   const knownDomains = domains.data ?? []
 
   function submit(values: FormValues) {
+    const problem = validateBindings(bindings, t)
+    if (problem) {
+      toast.error(problem)
+      return
+    }
     void onSubmit({
       account_id: values.account_id,
       domain: values.domain,
-      sub_domain: values.sub_domain,
+      hosts: parseHosts(values.hosts),
       record_type: values.record_type,
       record_line: values.record_line,
       ttl: values.ttl,
       cron_expr: values.cron_expr.trim(),
       enabled: values.enabled,
       notify_on_change: values.notify_on_change,
+      notifications: bindingsToInput(bindings),
     })
   }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className='w-full gap-0 p-0 sm:max-w-xl'>
-        <SheetHeader className='border-b pe-10'>
-          <SheetTitle>{task ? t('tasks.editTitle') : t('tasks.addTitle')}</SheetTitle>
+        <SheetHeader className='pe-10'>
+          <SheetTitle>{task ? t('tasks.editTitle') : t('tasks.add')}</SheetTitle>
           <SheetDescription>{t('tasks.dialogHint')}</SheetDescription>
         </SheetHeader>
 
@@ -189,7 +206,7 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                 name='account_id'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('tasks.accountColumn')}</FormLabel>
+                    <FormLabel>{t('ui.account')}</FormLabel>
                     <Select
                       name={field.name}
                       value={field.value ? String(field.value) : ''}
@@ -210,12 +227,11 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                         {(accounts.data ?? []).map((account) => (
                           <SelectItem key={account.id} value={String(account.id)}>
                             {account.name}
-                            {account.is_default ? ' (default)' : ''}
+                            {account.is_default ? t('common.defaultSuffix') : ''}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
-                    <FormDescription>{t('tasks.accountHint')}</FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -227,7 +243,7 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                   name='domain'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('tasks.domainLabel')}</FormLabel>
+                      <FormLabel>{t('ui.domain')}</FormLabel>
                       {knownDomains.length > 0 ? (
                         <Select
                           name={field.name}
@@ -252,11 +268,6 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                           <Input placeholder={t('tasks.domainPlaceholder')} {...field} />
                         </FormControl>
                       )}
-                      <FormDescription>
-                        {knownDomains.length === 0
-                          ? t('tasks.domainManualHint')
-                          : t('tasks.domainListHint')}
-                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -266,7 +277,7 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                   name='record_type'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('tasks.typeColumn')}</FormLabel>
+                      <FormLabel>{t('ui.type')}</FormLabel>
                       <Select name={field.name} value={field.value} onValueChange={field.onChange}>
                         <FormControl>
                           <SelectTrigger className='w-full'>
@@ -281,26 +292,37 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                           ))}
                         </SelectContent>
                       </Select>
-                      <FormDescription>{t('tasks.typeHint')}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
               </div>
 
-              <div className='grid items-start gap-4 sm:grid-cols-2'>
+              {/* The host, its line and its TTL belong to one record; the last
+                  column is the same width as the type select above it. */}
+              <div className='grid items-start gap-4 sm:grid-cols-[1fr_1fr_9rem]'>
                 <FormField
                   control={form.control}
-                  name='sub_domain'
+                  name='hosts'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('tasks.subdomainLabel')}</FormLabel>
+                      <div className='flex items-center gap-1.5'>
+                        <FormLabel>{t('tasks.hostsLabel')}</FormLabel>
+                        <FieldHelp field={t('tasks.hostsLabel')}>{t('tasks.hostsHint')}</FieldHelp>
+                      </div>
                       <FormControl>
-                        <Input placeholder={t('tasks.subdomainPlaceholder')} {...field} />
+                        <Input placeholder={t('tasks.hostsPlaceholder')} {...field} />
                       </FormControl>
-                      <FormDescription>
-                        {task ? t('tasks.subdomainHint') : t('tasks.subdomainMultiHint')}
-                      </FormDescription>
+                      <div className='flex flex-wrap gap-1'>
+                        {parseHosts(field.value).map((host) => (
+                          <span
+                            key={host}
+                            className='rounded-md border bg-muted px-1.5 py-0.5 font-mono text-xs'
+                          >
+                            {host}
+                          </span>
+                        ))}
+                      </div>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -310,67 +332,27 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                   name='record_line'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('tasks.lineLabel')}</FormLabel>
+                      <div className='flex items-center gap-1.5'>
+                        <FormLabel>{t('ui.line')}</FormLabel>
+                        {lineNames.length ? (
+                          <FieldHelp field={t('ui.line')}>
+                            {t('ui.availableLines', { lines: lineNames.join(', ') })}
+                          </FieldHelp>
+                        ) : null}
+                      </div>
                       <FormControl>
                         <Input placeholder={t('tasks.linePlaceholder')} {...field} />
                       </FormControl>
-                      <FormDescription>
-                        {lineNames.length
-                          ? `one of ${lineNames.slice(0, 3).join(', ')}`
-                          : t('tasks.lineHint')}
-                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-              </div>
-
-              <div className='grid items-start gap-4 sm:grid-cols-2'>
-                <FormField
-                  control={form.control}
-                  name='cron_expr'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('tasks.scheduleLabel')}</FormLabel>
-                      <FormControl>
-                        <Input {...field} className='font-mono' />
-                      </FormControl>
-                      <FormDescription>{describeCron(field.value)}</FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <div className='space-y-2'>
-                  <span className='text-muted-foreground text-sm leading-none'>
-                    {t('tasks.presets')}
-                  </span>
-                  <div className='flex flex-wrap gap-2'>
-                    {cronPresets.map((preset) => (
-                      <Button
-                        key={preset.value}
-                        type='button'
-                        size='sm'
-                        variant='outline'
-                        onClick={() =>
-                          form.setValue('cron_expr', preset.value, {
-                            shouldValidate: true,
-                          })
-                        }
-                      >
-                        {preset.label}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className='grid items-start gap-4 sm:grid-cols-2'>
                 <FormField
                   control={form.control}
                   name='ttl'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('tasks.ttlLabel')}</FormLabel>
+                      <FormLabel>{t('ui.ttl')}</FormLabel>
                       <Select
                         name={field.name}
                         value={String(field.value)}
@@ -384,49 +366,93 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
                         <SelectContent>
                           {TTL_OPTIONS.map((option) => (
                             <SelectItem key={option.value} value={String(option.value)}>
-                              {option.label}
+                              {t(option.key)}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
-                      <FormDescription>{t('tasks.ttlHint')}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-                <div className='space-y-4'>
-                  <FormField
-                    control={form.control}
-                    name='enabled'
-                    render={({ field }) => (
-                      <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
-                        <div className='space-y-0.5'>
-                          <FormLabel>{t('tasks.enabledLabel')}</FormLabel>
-                          <FormDescription>{t('tasks.enabledHint')}</FormDescription>
-                        </div>
-                        <FormControl>
-                          <Switch checked={field.value} onCheckedChange={field.onChange} />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name='notify_on_change'
-                    render={({ field }) => (
-                      <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
-                        <div className='space-y-0.5'>
-                          <FormLabel>{t('tasks.notifyLabel')}</FormLabel>
-                          <FormDescription>{t('tasks.notifyHint')}</FormDescription>
-                        </div>
-                        <FormControl>
-                          <Switch checked={field.value} onCheckedChange={field.onChange} />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                </div>
               </div>
+
+              {/* The schedule is one block: the expression, what it means, and
+                  the presets that fill it in, in the order a person reads them. */}
+              <FormField
+                control={form.control}
+                name='cron_expr'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('tasks.scheduleLabel')}</FormLabel>
+                    <FormControl>
+                      <Input {...field} className='font-mono' />
+                    </FormControl>
+                    <FormDescription>{describeCron(field.value, t)}</FormDescription>
+                    <div className='space-y-2 pt-1'>
+                      <span className='text-muted-foreground text-sm leading-none'>
+                        {t('tasks.presets')}
+                      </span>
+                      <div className='flex flex-wrap gap-2'>
+                        {taskCronPresets.map((preset) => (
+                          <Button
+                            key={preset.value}
+                            type='button'
+                            size='sm'
+                            variant='outline'
+                            onClick={() =>
+                              form.setValue('cron_expr', preset.value, {
+                                shouldValidate: true,
+                              })
+                            }
+                          >
+                            {t(preset.key)}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Two switches of the same kind, side by side. */}
+              <div className='grid items-start gap-4 sm:grid-cols-2'>
+                <FormField
+                  control={form.control}
+                  name='enabled'
+                  render={({ field }) => (
+                    <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
+                      <FormLabel>{t('status.enabled')}</FormLabel>
+                      <FormControl>
+                        <Switch
+                          name={field.name}
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='notify_on_change'
+                  render={({ field }) => (
+                    <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
+                      <FormLabel>{t('tasks.notifyLabel')}</FormLabel>
+                      <FormControl>
+                        <Switch
+                          name={field.name}
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              </div>
+
+              <NotificationBindingsField value={bindings} onChange={setBindings} event='ddns' />
             </div>
 
             <SheetFooter className='border-t'>
@@ -441,7 +467,7 @@ export function TaskDialog({ open, onOpenChange, task, saving, onSubmit }: TaskD
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {task ? t('common.saveChanges') : t('tasks.add')}
+                {task ? t('common.save') : t('tasks.add')}
               </Button>
             </SheetFooter>
           </form>

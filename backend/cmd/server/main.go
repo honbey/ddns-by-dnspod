@@ -25,21 +25,28 @@ import (
 	"ddns-by-dnspod/internal/api"
 	"ddns-by-dnspod/internal/api/middleware"
 	"ddns-by-dnspod/internal/auth"
+	"ddns-by-dnspod/internal/backup"
 	"ddns-by-dnspod/internal/config"
 	"ddns-by-dnspod/internal/ddns"
 	"ddns-by-dnspod/internal/frontend"
 	"ddns-by-dnspod/internal/ipdetect"
+	"ddns-by-dnspod/internal/model"
 	"ddns-by-dnspod/internal/notifier"
 	"ddns-by-dnspod/internal/store"
 )
 
-// toIPEndpoints converts config endpoints into the detector's type.
-func toIPEndpoints(in []config.IPEndpoint) []ipdetect.Endpoint {
-	out := make([]ipdetect.Endpoint, 0, len(in))
-	for _, e := range in {
-		out = append(out, ipdetect.Endpoint{URL: e.URL, Path: e.Path})
+// loadIPPool builds the address pool from the ip_pool table, falling back to
+// the defaults file for a family the table has no enabled source for.
+//
+// A broken read leaves the detector with only the fallback rather than
+// stopping the server, so the page that repairs it stays reachable.
+func loadIPPool(st *store.Store, defaults []ipdetect.DefaultSource) ipdetect.Pool {
+	var rows []model.IPSource
+	if err := st.DB().Order("position, id").Find(&rows).Error; err != nil {
+		slog.Error("could not read the IP sources, detection starts empty", "error", err)
+		return ipdetect.FillDefaults(ipdetect.Pool{}, defaults)
 	}
-	return out
+	return ipdetect.FillDefaults(ipdetect.PoolFromSources(rows), defaults)
 }
 
 // logLevel falls back to info on an unknown name instead of refusing to start.
@@ -126,8 +133,12 @@ func main() {
 	var showVersion bool
 	var runHealthcheck bool
 	var healthcheckURL string
+	var rekey bool
+	var rotateKey bool
 	flag.StringVar(&configPath, "c", "", "path to the config file (built-in defaults plus env vars are used when empty)")
 	flag.StringVar(&backupPath, "backup", "", "write a consistent snapshot of the database at database.path to this path and exit (needs the same -c config as the server)")
+	flag.BoolVar(&rotateKey, "rotate-key", false, "add a new key to the key file, make it the current one, and exit; the old key stays, so nothing stops decrypting")
+	flag.BoolVar(&rekey, "rekey", false, "re-encrypt every stored secret with the current key and exit; run after -rotate-key to finish a rotation")
 	flag.BoolVar(&showVersion, "version", false, "print the version and exit")
 	flag.BoolVar(&runHealthcheck, "healthcheck", false, "probe the running server's /api/health and exit 0 when it answers 200")
 	flag.StringVar(&healthcheckURL, "healthcheck-url", "", "URL the -healthcheck probe requests (default: derived from server.listen)")
@@ -149,6 +160,7 @@ func main() {
 	setupLogging(cfg.Server.LogFormat, level)
 
 	slog.Info("configuration loaded",
+		"version", config.Version,
 		"listen", cfg.Server.Listen,
 		"mode", cfg.Server.Mode,
 		"log_format", cfg.Server.LogFormat,
@@ -161,9 +173,17 @@ func main() {
 	if !knownLevel {
 		slog.Warn("unknown server.log_level, falling back to info", "value", cfg.Server.LogLevel)
 	}
-	// Surface likely misconfigurations before they turn into silent 403s
-	for _, w := range cfg.Validate() {
-		slog.Warn("configuration warning", "detail", w)
+
+	// Rotate the key: a key file operation only, no database involved. The new
+	// key becomes current and the old one stays, so every stored value keeps
+	// decrypting; -rekey then moves them onto the new key, and only a key
+	// nothing is encrypted under is free to be removed from the file.
+	if rotateKey {
+		if _, err := store.RotateKeyFile(cfg.Crypto.KeyFile); err != nil {
+			fatal("failed to rotate the key", err)
+		}
+		slog.Info("run -rekey to move the stored secrets onto the new key")
+		return
 	}
 
 	// Backup mode: snapshot and leave. sqlite runs WAL, so copying the file of a
@@ -205,10 +225,65 @@ func main() {
 		}
 	}()
 
+	// The database remembers which build last migrated it. A build older than
+	// the one that did so refuses to run, rather than writing to a schema it
+	// does not know.
+	if err := st.CheckAppVersion(context.Background(), config.Version); err != nil {
+		fatal("this build is too old for the database", err)
+	}
+
+	// Rekey mode: move every stored secret onto the current key and leave.
+	// It runs after the version guard, so a build too old for the database
+	// refuses before it rewrites anything in it.
+	if rekey {
+		rewritten, err := store.Rekey(st)
+		if err != nil {
+			fatal("failed to rekey the stored secrets", err)
+		}
+		if err := st.Close(); err != nil {
+			slog.Error("failed to close the database", "error", err)
+		}
+		slog.Info("rekey complete", "rewritten", rewritten)
+		return
+	}
+
 	// Import credentials from env vars on first run
 	bootstrap(st)
 
-	detector := ipdetect.NewWithJSON(cfg.IPDetect.V4, cfg.IPDetect.V6, toIPEndpoints(cfg.IPDetect.V4JSON), toIPEndpoints(cfg.IPDetect.V6JSON), cfg.IPDetect.Timeout)
+	// The pool lives in the database, with the defaults file under an empty
+	// family; the warning pass below still runs on the rest of the configuration.
+	pool := loadIPPool(st, cfg.IPDetect.Defaults)
+	// An empty family after the fallback is a deployment with nothing to
+	// detect with. Saying so at startup beats every task failing later with no
+	// hint of why.
+	if len(pool.V4) == 0 {
+		slog.Warn("no enabled IPv4 detection source: every A record task will fail to detect the public address",
+			"where", "Settings -> IP pool")
+	}
+	if len(pool.V6) == 0 {
+		slog.Warn("no enabled IPv6 detection source: every AAAA record task will fail to detect the public address",
+			"where", "Settings -> IP pool")
+	}
+	if len(cfg.IPDetect.Defaults) > 0 {
+		slog.Info("the default IP pool file is loaded",
+			"file", cfg.IPDetect.DefaultsFile,
+			"sources", len(cfg.IPDetect.Defaults),
+		)
+	}
+	// Surface likely misconfigurations before they turn into silent 403s
+	for _, w := range cfg.Validate() {
+		slog.Warn("configuration warning", "detail", w)
+	}
+
+	detector := ipdetect.NewFromPool(pool, cfg.IPDetect.Timeout)
+	// Every real probe records its outcome on the source row, which is what
+	// lets the IP pool page say a source has been broken for three days rather
+	// than just quietly skipped.
+	detector.OnResult = func(id uint, err error) {
+		if recErr := st.RecordIPSourceResult(id, err); recErr != nil {
+			slog.Error("could not record the IP source result", "source", id, "error", recErr)
+		}
+	}
 	sender := notifier.New(st.Encryptor(), notifier.Config{AllowPrivate: cfg.Notifier.AllowPrivate})
 	// The browser signs in on its own and sends a bearer token with every call.
 	verifier := auth.New(cfg.OIDC)
@@ -217,7 +292,24 @@ func main() {
 	// The certificate manager answers ACME challenges through the same DNSPod
 	// accounts and announces the outcome through the same channels.
 	certManager := acme.NewManager(st, cfg.ACME, cfg.DNSPod, sender)
+	// Certificates used to carry an on/off switch for renewal; the rows that had
+	// it on get the schedule it stood for, so upgrading does not quietly turn
+	// automatic renewal into a manual one.
+	if err := certManager.AdoptLegacyAutoRenew(); err != nil {
+		// Starting without it would leave every upgraded certificate renewing by
+		// hand, with nothing on the surface to say so.
+		slog.Error("could not adopt the legacy auto_renew switch", "error", err)
+		// os.Exit skips deferred cleanup, so the store is closed here explicitly,
+		// the way the two scheduler starts below do it.
+		if err := st.Close(); err != nil {
+			slog.Error("failed to close the database", "error", err)
+		}
+		os.Exit(1)
+	}
 	certScheduler := acme.NewScheduler(certManager)
+	// The snapshots go to the configured directory; the store is passed only
+	// for the failure announcements to read the default bindings through.
+	backupScheduler := backup.New(st, sender, cfg.Database.Path, cfg.Backup)
 	// How long shutdown gives a run in flight before it stops waiting for it.
 	const issuanceShutdownWait = 10 * time.Second
 
@@ -297,6 +389,18 @@ func main() {
 		}
 		os.Exit(1)
 	}
+	if err := backupScheduler.Start(); err != nil {
+		// The schedule is refused rather than skipped when its expression is
+		// unparseable: a backup that silently never runs is the failure this
+		// feature exists to prevent.
+		slog.Error("failed to start the backup schedule", "error", err)
+		scheduler.Stop()
+		certScheduler.Stop()
+		if err := st.Close(); err != nil {
+			slog.Error("failed to close the database", "error", err)
+		}
+		os.Exit(1)
+	}
 
 	// The serve error is reported back to the main goroutine instead of being
 	// logged in here: os.Exit from a goroutine would terminate the process
@@ -330,6 +434,7 @@ func main() {
 
 	scheduler.Stop()
 	certScheduler.Stop()
+	backupScheduler.Stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

@@ -1,22 +1,19 @@
 import { type ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight } from 'lucide-react'
-import { type IPChange } from '@/lib/types'
+import { type IPHistory } from '@/lib/types'
 import { formatDuration, formatTime } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 
 /**
- * What this host's public address did, newest first.
+ * What this host's public address was, newest first.
  *
- * The first row of a family has no previous address, so its change cell shows
- * a dash rather than an arrow from nowhere - and it is still listed, because
- * "the address was first seen here" is the fact the rest of the timeline is
- * measured from.
+ * Each row is one address and when it took effect. Its lifetime is written once
+ * the address is replaced; the one still current shows as ongoing.
  *
  * No column is client sortable: the page holds one slice of a server ordered
  * timeline, and sorting that slice would read as if it were the whole table.
  */
-export function useIPHistoryColumns(): ColumnDef<IPChange>[] {
+export function useIPHistoryColumns(): ColumnDef<IPHistory>[] {
   const { t } = useTranslation()
   return [
     {
@@ -24,7 +21,10 @@ export function useIPHistoryColumns(): ColumnDef<IPChange>[] {
       accessorFn: (change) => change.created_at,
       header: () => <div className='text-sm font-medium'>{t('history.timeColumn')}</div>,
       cell: ({ row }) => (
-        <span className='block max-w-40 truncate text-sm'>
+        <span
+          className='block max-w-40 truncate text-sm'
+          title={formatTime(row.original.created_at)}
+        >
           {formatTime(row.original.created_at)}
         </span>
       ),
@@ -44,23 +44,26 @@ export function useIPHistoryColumns(): ColumnDef<IPChange>[] {
       meta: { className: 'w-24' },
     },
     {
-      id: 'change',
-      header: () => <div className='text-sm font-medium'>{t('history.changeColumn')}</div>,
+      id: 'ip',
+      accessorFn: (change) => change.ip,
+      header: () => <div className='text-sm font-medium'>{t('history.ipColumn')}</div>,
       cell: ({ row }) => (
-        <div className='flex items-center gap-1 font-mono text-xs'>
-          <span className='text-muted-foreground truncate'>{row.original.old_ip || '-'}</span>
-          <ArrowRight aria-hidden='true' className='size-3 shrink-0' />
-          <span className='truncate'>{row.original.new_ip || '-'}</span>
-        </div>
+        <span className='block max-w-48 truncate font-mono text-sm' title={row.original.ip}>
+          {row.original.ip}
+        </span>
       ),
       enableSorting: false,
     },
     {
       id: 'duration_sec',
       accessorFn: (change) => change.duration_sec ?? null,
-      header: () => <div className='text-sm font-medium'>{t('history.ipDurationColumn')}</div>,
+      header: () => <div className='text-sm font-medium'>{t('ui.lifetime')}</div>,
       cell: ({ row }) => (
-        <span className='text-sm'>{formatDuration(row.original.duration_sec)}</span>
+        <span className='text-sm'>
+          {row.original.duration_sec === null
+            ? t('history.ongoing')
+            : formatDuration(row.original.duration_sec)}
+        </span>
       ),
       enableSorting: false,
       meta: { className: 'w-32' },

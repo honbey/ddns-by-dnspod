@@ -2,12 +2,35 @@ package store
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"ddns-by-dnspod/internal/config"
 	"ddns-by-dnspod/internal/model"
 )
+
+// Every DSN in the package shares one escaping pass: URI syntax in a path
+// must not be read as a parameter, and an escape introduced here must not be
+// encoded a second time.
+func TestDSNPathsEscapeTheSameWay(t *testing.T) {
+	path := "data/a?b#c%d.db"
+	want := "a%3fb%23c%25d.db"
+	for name, dsn := range map[string]string{
+		"live":      dsnFor(path),
+		"read-only": dsnReadOnlyFor(path),
+	} {
+		if !strings.Contains(dsn, want) {
+			t.Errorf("%s DSN = %q, want the escaped path %q", name, dsn, want)
+		}
+	}
+	if got := dsnFor("data/plain.db"); strings.Contains(got, "%") {
+		t.Errorf("a plain path was needlessly escaped: %q", got)
+	}
+	if got := dsnReadOnlyFor("data/plain.db"); got != "file:data/plain.db?mode=ro" {
+		t.Errorf("a plain read-only path was not opened read-only: %q", got)
+	}
+}
 
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
@@ -38,7 +61,7 @@ func TestBooleanDefaultsCanBeStoredAsFalse(t *testing.T) {
 	task := model.DDNSTask{
 		AccountID:      account.ID,
 		Domain:         "example.com",
-		SubDomain:      "a",
+		Hosts:          model.HostList{"a"},
 		RecordType:     "A",
 		Enabled:        false,
 		NotifyOnChange: false,
@@ -89,30 +112,30 @@ func TestChannelCanBeCreatedDisabled(t *testing.T) {
 }
 
 // The public IP history must collapse repeated samples of the same address
-// into one row, keep the address families apart, and measure a lifetime from
-// the moment the previous address was first seen.
-func TestRecordPublicIPChange(t *testing.T) {
+// into one row, keep the address families apart, and write the lifetime into
+// the address being replaced when a change happens.
+func TestRecordPublicIPHistory(t *testing.T) {
 	db := newTestStore(t)
 
 	base := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
 
-	if err := db.RecordPublicIPChange(model.IPFamilyV4, "1.1.1.1", base); err != nil {
+	if err := db.RecordPublicIPHistory(model.IPFamilyV4, "1.1.1.1", base); err != nil {
 		t.Fatalf("record the v4 baseline: %v", err)
 	}
 	// Every task of the same family sees the same address, so this is the common
 	// case and must not add a row
-	if err := db.RecordPublicIPChange(model.IPFamilyV4, "1.1.1.1", base.Add(time.Hour)); err != nil {
+	if err := db.RecordPublicIPHistory(model.IPFamilyV4, "1.1.1.1", base.Add(time.Hour)); err != nil {
 		t.Fatalf("record an unchanged v4 address: %v", err)
 	}
 	// A separate timeline: an IPv6 change must not touch the v4 rows
-	if err := db.RecordPublicIPChange(model.IPFamilyV6, "2001:db8::1", base); err != nil {
+	if err := db.RecordPublicIPHistory(model.IPFamilyV6, "2001:db8::1", base); err != nil {
 		t.Fatalf("record the v6 baseline: %v", err)
 	}
-	if err := db.RecordPublicIPChange(model.IPFamilyV4, "2.2.2.2", base.Add(2*time.Hour)); err != nil {
+	if err := db.RecordPublicIPHistory(model.IPFamilyV4, "2.2.2.2", base.Add(2*time.Hour)); err != nil {
 		t.Fatalf("record the v4 change: %v", err)
 	}
 
-	var rows []model.PublicIPChange
+	var rows []model.PublicIPHistory
 	if err := db.DB().Order("id").Find(&rows).Error; err != nil {
 		t.Fatalf("load rows: %v", err)
 	}
@@ -120,25 +143,27 @@ func TestRecordPublicIPChange(t *testing.T) {
 		t.Fatalf("rows = %d, want 3 (v4 baseline, v6 baseline, v4 change)", len(rows))
 	}
 
-	if rows[0].OldIP != "" || rows[0].NewIP != "1.1.1.1" || rows[0].DurationSec != nil {
-		t.Errorf("baseline = %+v, want old empty, new 1.1.1.1 and no duration", rows[0])
+	if rows[0].IP != "1.1.1.1" {
+		t.Errorf("v4 baseline = %+v, want ip 1.1.1.1", rows[0])
 	}
-	if rows[1].Family != model.IPFamilyV6 || rows[1].NewIP != "2001:db8::1" {
-		t.Errorf("v6 baseline = %+v, want family v6 and new 2001:db8::1", rows[1])
+	// 1.1.1.1 lived from base to base+2h; the lifetime was written on it when
+	// 2.2.2.2 took over.
+	if rows[0].DurationSec == nil || *rows[0].DurationSec != int64(2*time.Hour/time.Second) {
+		t.Errorf("baseline duration = %v, want 7200", rows[0].DurationSec)
 	}
-	if rows[2].OldIP != "1.1.1.1" || rows[2].NewIP != "2.2.2.2" {
-		t.Errorf("change = %+v, want 1.1.1.1 -> 2.2.2.2", rows[2])
+	if rows[1].Family != model.IPFamilyV6 || rows[1].IP != "2001:db8::1" {
+		t.Errorf("v6 baseline = %+v, want family v6 and ip 2001:db8::1", rows[1])
 	}
-	if rows[2].DurationSec == nil || *rows[2].DurationSec != int64(2*time.Hour/time.Second) {
-		t.Errorf("duration = %v, want 7200", rows[2].DurationSec)
+	if rows[2].IP != "2.2.2.2" || rows[2].DurationSec != nil {
+		t.Errorf("change = %+v, want ip 2.2.2.2 still in place (no duration)", rows[2])
 	}
 }
 
 // loadIPHistory reads one family's rows in the order the chart and the table
 // read them.
-func loadIPHistory(t *testing.T, db *Store, family string) []model.PublicIPChange {
+func loadIPHistory(t *testing.T, db *Store, family string) []model.PublicIPHistory {
 	t.Helper()
-	var rows []model.PublicIPChange
+	var rows []model.PublicIPHistory
 	if err := db.DB().Where("family = ?", family).Order("created_at, id").Find(&rows).Error; err != nil {
 		t.Fatalf("load the %s history: %v", family, err)
 	}
@@ -151,10 +176,10 @@ func TestImportPublicIPHistoryMergesIntoTheTimeline(t *testing.T) {
 	db := newTestStore(t)
 
 	base := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
-	if err := db.RecordPublicIPChange(model.IPFamilyV4, "1.1.1.1", base); err != nil {
+	if err := db.RecordPublicIPHistory(model.IPFamilyV4, "1.1.1.1", base); err != nil {
 		t.Fatalf("record the baseline: %v", err)
 	}
-	if err := db.RecordPublicIPChange(model.IPFamilyV4, "2.2.2.2", base.Add(2*time.Hour)); err != nil {
+	if err := db.RecordPublicIPHistory(model.IPFamilyV4, "2.2.2.2", base.Add(2*time.Hour)); err != nil {
 		t.Fatalf("record the change: %v", err)
 	}
 
@@ -172,20 +197,14 @@ func TestImportPublicIPHistoryMergesIntoTheTimeline(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("rows = %d, want 3", len(rows))
 	}
-	if rows[0].NewIP != "1.1.1.1" || rows[0].OldIP != "" || rows[0].DurationSec != nil {
-		t.Errorf("baseline = %+v, want 1.1.1.1 with no previous address", rows[0])
+	if rows[0].IP != "1.1.1.1" || rows[0].DurationSec == nil || *rows[0].DurationSec != 3600 {
+		t.Errorf("first = %+v, want ip 1.1.1.1 lasting 3600s", rows[0])
 	}
-	if rows[1].OldIP != "1.1.1.1" || rows[1].NewIP != "3.3.3.3" {
-		t.Errorf("middle = %+v, want 1.1.1.1 -> 3.3.3.3", rows[1])
+	if rows[1].IP != "3.3.3.3" || rows[1].DurationSec == nil || *rows[1].DurationSec != 3600 {
+		t.Errorf("middle = %+v, want ip 3.3.3.3 lasting 3600s", rows[1])
 	}
-	if rows[1].DurationSec == nil || *rows[1].DurationSec != 3600 {
-		t.Errorf("middle duration = %v, want 3600", rows[1].DurationSec)
-	}
-	if rows[2].OldIP != "3.3.3.3" || rows[2].NewIP != "2.2.2.2" {
-		t.Errorf("tail = %+v, want 3.3.3.3 -> 2.2.2.2", rows[2])
-	}
-	if rows[2].DurationSec == nil || *rows[2].DurationSec != 3600 {
-		t.Errorf("tail duration = %v, want 3600", rows[2].DurationSec)
+	if rows[2].IP != "2.2.2.2" || rows[2].DurationSec != nil {
+		t.Errorf("tail = %+v, want ip 2.2.2.2 still in place", rows[2])
 	}
 }
 
@@ -231,10 +250,10 @@ func TestImportPublicIPHistoryKeepsStoredRows(t *testing.T) {
 	db := newTestStore(t)
 
 	base := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
-	if err := db.RecordPublicIPChange(model.IPFamilyV4, "1.1.1.1", base); err != nil {
+	if err := db.RecordPublicIPHistory(model.IPFamilyV4, "1.1.1.1", base); err != nil {
 		t.Fatalf("record the baseline: %v", err)
 	}
-	if err := db.RecordPublicIPChange(model.IPFamilyV4, "2.2.2.2", base.Add(2*time.Hour)); err != nil {
+	if err := db.RecordPublicIPHistory(model.IPFamilyV4, "2.2.2.2", base.Add(2*time.Hour)); err != nil {
 		t.Fatalf("record the change: %v", err)
 	}
 
@@ -254,14 +273,15 @@ func TestImportPublicIPHistoryKeepsStoredRows(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("rows = %d, want the stored 2", len(rows))
 	}
-	if !rows[1].CreatedAt.Equal(base.Add(2 * time.Hour)) {
-		t.Errorf("stored change moved to %v, want %v", rows[1].CreatedAt, base.Add(2*time.Hour))
+	if rows[1].IP != "2.2.2.2" || !rows[1].CreatedAt.Equal(base.Add(2*time.Hour)) {
+		t.Errorf("stored row = %+v, want ip 2.2.2.2 at %v", rows[1], base.Add(2*time.Hour))
 	}
-	if rows[1].OldIP != "1.1.1.1" || rows[1].NewIP != "2.2.2.2" {
-		t.Errorf("stored change = %+v, want 1.1.1.1 -> 2.2.2.2", rows[1])
+	// 1.1.1.1 was replaced at +2h, so its lifetime is written on that row.
+	if rows[0].DurationSec == nil || *rows[0].DurationSec != 7200 {
+		t.Errorf("stored duration = %v, want 7200", rows[0].DurationSec)
 	}
-	if rows[1].DurationSec == nil || *rows[1].DurationSec != 7200 {
-		t.Errorf("stored duration = %v, want 7200", rows[1].DurationSec)
+	if rows[1].DurationSec != nil {
+		t.Errorf("current address has a duration = %v, want nil", rows[1].DurationSec)
 	}
 }
 
@@ -272,9 +292,9 @@ func TestImportPublicIPHistoryKeepsSamplesBetweenStoredRows(t *testing.T) {
 	db := newTestStore(t)
 
 	base := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
-	stored := model.PublicIPChange{
+	stored := model.PublicIPHistory{
 		Family:    model.IPFamilyV4,
-		NewIP:     "1.1.1.1",
+		IP:        "1.1.1.1",
 		CreatedAt: base.Add(100 * time.Second),
 	}
 	if err := db.DB().Create(&stored).Error; err != nil {
@@ -299,13 +319,13 @@ func TestImportPublicIPHistoryKeepsSamplesBetweenStoredRows(t *testing.T) {
 		t.Fatalf("rows = %d, want %d", len(rows), len(want))
 	}
 	for i, ip := range want {
-		if rows[i].NewIP != ip {
-			t.Errorf("row %d = %s, want %s", i, rows[i].NewIP, ip)
+		if rows[i].IP != ip {
+			t.Errorf("row %d = %s, want %s", i, rows[i].IP, ip)
 		}
 	}
 	for i := 1; i < len(rows); i++ {
-		if rows[i].OldIP == rows[i].NewIP {
-			t.Errorf("row %d is a self-change: %s -> %s", i, rows[i].OldIP, rows[i].NewIP)
+		if rows[i].IP == rows[i-1].IP {
+			t.Errorf("rows %d and %d repeat the same address: %s", i-1, i, rows[i].IP)
 		}
 	}
 }
@@ -318,9 +338,9 @@ func TestImportPublicIPHistoryDropsRedundantSamples(t *testing.T) {
 	db := newTestStore(t)
 
 	base := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
-	stored := model.PublicIPChange{
+	stored := model.PublicIPHistory{
 		Family:    model.IPFamilyV4,
-		NewIP:     "1.1.1.1",
+		IP:        "1.1.1.1",
 		CreatedAt: base.Add(100 * time.Second),
 	}
 	if err := db.DB().Create(&stored).Error; err != nil {
@@ -345,13 +365,11 @@ func TestImportPublicIPHistoryDropsRedundantSamples(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("rows = %d, want 2", len(rows))
 	}
-	if rows[0].NewIP != "2.2.2.2" || rows[1].NewIP != "1.1.1.1" {
+	if rows[0].IP != "2.2.2.2" || rows[1].IP != "1.1.1.1" {
 		t.Fatalf("rows = %+v, want 2.2.2.2 then 1.1.1.1", rows)
 	}
-	for i := 1; i < len(rows); i++ {
-		if rows[i].OldIP == rows[i].NewIP {
-			t.Errorf("row %d is a self-change: %s -> %s", i, rows[i].OldIP, rows[i].NewIP)
-		}
+	if rows[0].IP == rows[1].IP {
+		t.Errorf("two consecutive rows repeat the same address: %s", rows[0].IP)
 	}
 }
 
@@ -379,7 +397,7 @@ func TestImportPublicIPHistoryUsesOneRowPerSecond(t *testing.T) {
 func TestStoreMigratesEveryModel(t *testing.T) {
 	db := newTestStore(t)
 
-	for _, table := range []string{"accounts", "ddns_tasks", "ddns_history", "public_ip_changes", "notify_channels", "api_keys"} {
+	for _, table := range []string{"accounts", "ddns_tasks", "ddns_history", "public_ip_history", "ip_pool", "notify_channels", "api_keys"} {
 		if !db.DB().Migrator().HasTable(table) {
 			t.Errorf("table %s was not migrated", table)
 		}
@@ -395,9 +413,9 @@ func TestDeleteHistoryBeforeKeepsTheYoungRows(t *testing.T) {
 	old := time.Now().AddDate(0, 0, -100)
 	recent := time.Now().Add(-time.Hour)
 	rows := []model.DDNSHistory{
-		{Domain: "example.com", SubDomain: "a", RecordType: "A", Status: "OK", CreatedAt: old},
-		{Domain: "example.com", SubDomain: "b", RecordType: "A", Status: "OK", CreatedAt: old.Add(-time.Hour)},
-		{Domain: "example.com", SubDomain: "c", RecordType: "A", Status: "OK", CreatedAt: recent},
+		{Domain: "example.com", Host: "a", RecordType: "A", Result: "OK", CreatedAt: old},
+		{Domain: "example.com", Host: "b", RecordType: "A", Result: "OK", CreatedAt: old.Add(-time.Hour)},
+		{Domain: "example.com", Host: "c", RecordType: "A", Result: "OK", CreatedAt: recent},
 	}
 	for i := range rows {
 		if err := st.DB().Create(&rows[i]).Error; err != nil {
@@ -417,7 +435,42 @@ func TestDeleteHistoryBeforeKeepsTheYoungRows(t *testing.T) {
 	if err := st.DB().Find(&left).Error; err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if len(left) != 1 || left[0].SubDomain != "c" {
-		t.Fatalf("left = %+v, want only the young row", left)
+	if len(left) != 1 || left[0].Host != "c" || left[0].Result != "OK" {
+		t.Fatalf("left = %+v, want only the young OK row", left)
+	}
+}
+
+// The public IP timeline is pruned on the same retention, except for the row
+// of the address currently in use: it has no duration yet, however old its
+// first sighting is.
+func TestDeleteHistoryBeforeKeepsTheCurrentIPAddress(t *testing.T) {
+	st := newTestStore(t)
+
+	old := time.Now().AddDate(0, 0, -100)
+	closed := int64(3600)
+	rows := []model.PublicIPHistory{
+		{Family: model.IPFamilyV4, IP: "1.1.1.1", DurationSec: &closed, CreatedAt: old},
+		{Family: model.IPFamilyV4, IP: "2.2.2.2", CreatedAt: old.Add(time.Hour)},
+	}
+	for i := range rows {
+		if err := st.DB().Create(&rows[i]).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+
+	n, err := st.DeleteHistoryBefore(time.Now().AddDate(0, 0, -90))
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("removed %d rows, want just the closed one", n)
+	}
+
+	var left []model.PublicIPHistory
+	if err := st.DB().Find(&left).Error; err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if len(left) != 1 || left[0].IP != "2.2.2.2" {
+		t.Fatalf("left = %+v, want only the row of the address in use", left)
 	}
 }

@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import {
@@ -12,10 +11,15 @@ import {
   verifyAccount,
 } from '@/features/accounts/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
+import { finishRemoval, submitAndKeepOpen } from '@/lib/dialogs'
+import { deleteBounded } from '@/lib/lists'
 import { clearMissingAccountNotice } from '@/lib/query-client'
 import { type Account } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { AddIcon } from '@/components/icons/add-icon'
+import { AccountIcon } from '@/components/icons/nav-icons'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ErrorState } from '@/components/error-state'
@@ -64,17 +68,24 @@ export function Accounts() {
     onError: (error) => handleServerError(error, t('accounts.refused')),
   })
 
-  const { mutate: remove, isPending: removingPending } = useMutation({
+  const { mutateAsync: remove, isPending: removingPending } = useMutation({
     mutationFn: async (selected: Account[]) => {
-      for (const account of selected) await deleteAccount(account.id)
+      return deleteBounded(selected, (account) => deleteAccount(account.id))
     },
-    onSuccess: () => toast.success(t('accounts.removed')),
-    onSettled: async () => {
-      // Runs on failure too; see removeSelected in records for the reasoning.
-      await invalidate()
-      setRemoving(null)
+    onSuccess: ({ deleted, failed, firstError }) => {
+      if (deleted === 0 && failed === 0) return
+      if (failed === 0) toast.success(t('accounts.removed'))
+      else if (deleted === 0) {
+        // A refusal is most likely the reference check answering 409 in use,
+        // so its own wording goes back through the shared error handler.
+        if (firstError) handleServerError(firstError, t('accounts.removeInUse'))
+        else toast.error(t('common.removeFailed'))
+      } else {
+        toast.warning(t('common.removedPartial', { deleted, failed }))
+        if (firstError) handleServerError(firstError, t('accounts.removeInUse'))
+      }
     },
-    onError: (error) => handleServerError(error, t('accounts.removeInUse')),
+    onSettled: () => finishRemoval(invalidate, () => setRemoving(null)),
   })
 
   const { mutate: verifyMany } = useMutation({
@@ -83,10 +94,11 @@ export function Accounts() {
       // here surface one toast each rather than one aggregated error.
       const results = await Promise.allSettled(selected.map((account) => verifyAccount(account.id)))
       results.forEach((result, index) => {
+        const name = selected[index].name
         if (result.status === 'fulfilled') {
-          toast.success(`${selected[index].name}: credentials accepted.`)
+          toast.success(t('accounts.verifiedFor', { name }))
         } else {
-          handleServerError(result.reason, `${selected[index].name}: refused.`)
+          handleServerError(result.reason, t('accounts.refusedFor', { name }))
         }
       })
     },
@@ -112,7 +124,7 @@ export function Accounts() {
         <ProfileDropdown />
       </Header>
 
-      <Main className='flex flex-1 flex-col gap-4'>
+      <Main fixed className='flex min-h-0 flex-1 flex-col gap-4'>
         <PageHeading
           title={t('nav.accounts')}
           subtitle={t('accounts.subtitle')}
@@ -124,13 +136,13 @@ export function Accounts() {
                 setDialogOpen(true)
               }}
             >
-              <Plus className='size-4' />
+              <AddIcon icon={AccountIcon} plusPosition='top-left' />
               {t('accounts.add')}
             </Button>
           }
         />
 
-        {accounts.isError ? (
+        {accounts.isError && !accounts.data ? (
           <ErrorState onRetry={() => void accounts.refetch()} />
         ) : (
           <AccountsTable
@@ -148,15 +160,7 @@ export function Accounts() {
         onOpenChange={setDialogOpen}
         account={editing}
         saving={saving}
-        onSubmit={async (input) => {
-          try {
-            await save({ id: editing?.id, input })
-          } catch {
-            // Swallowed: the global mutation handler has already reported the
-            // failure, with the server's own wording, and the dialog is left
-            // open so what was typed is still there to retry with.
-          }
-        }}
+        onSubmit={(input) => submitAndKeepOpen(() => save({ id: editing?.id, input }))}
       />
 
       <ConfirmDialog
@@ -168,14 +172,12 @@ export function Accounts() {
         isLoading={removingPending}
         title={
           removing?.length === 1
-            ? t('accounts.removeOne', { name: removing[0]?.name ?? '' })
+            ? t('common.deleteOne', { name: removing[0]?.name ?? '' })
             : t('accounts.removeMany', { count: removing?.length ?? 0 })
         }
         desc={t('accounts.removeDescription')}
-        confirmText={t('common.remove')}
-        handleConfirm={() => {
-          if (removing) remove(removing)
-        }}
+        confirmText={t('common.delete')}
+        handleConfirm={() => void remove(removing ?? []).catch(swallowReportedError)}
       />
     </>
   )

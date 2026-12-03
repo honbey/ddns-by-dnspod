@@ -16,6 +16,8 @@ type BaseNavItem = {
 type NavLink = BaseNavItem & {
   url: LinkProps['to'] | (string & {})
   items?: never
+  /** An absolute URL opened in a new tab instead of an in-app route. */
+  external?: boolean
 }
 
 type NavCollapsible = BaseNavItem & {
@@ -26,7 +28,8 @@ type NavCollapsible = BaseNavItem & {
 type NavItem = NavCollapsible | NavLink
 
 type NavGroup = {
-  titleKey: MessageKey
+  /** A group without a title renders no label, e.g. the first group. */
+  titleKey?: MessageKey
   items: NavItem[]
 }
 

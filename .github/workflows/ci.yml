@@ -2,24 +2,24 @@ name: ci
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, dev]
   pull_request:
 
 jobs:
   quality:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # Same major as backend/Dockerfile.
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -52,6 +52,13 @@ jobs:
           echo "openapi.yml=$spec package.json=$pkg"
           test "$spec" = "$pkg"
 
+      # Dev and demo scripts live outside the frontend lint scope.
+      - name: Scripts parse
+        run: |
+          for file in scripts/*.mjs; do
+            node --check "$file"
+          done
+
       - name: Build the SPA
         working-directory: frontend
         run: npm run build
@@ -66,6 +73,33 @@ jobs:
       - name: Go tests (race detector)
         working-directory: backend
         run: go test -race ./...
+
+      - name: Coverage floor
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          # A floor is not a target: it is a few points under what the suite
+          # reaches today, so a test file that stopped running or a package that
+          # lost its cases fails the build instead of passing quietly.
+          check() {
+            pkg="$1"
+            floor="$2"
+            # Split so a failing go test is reported as itself: piped straight
+            # into sed, its exit status would be sed's.
+            out=$(go test -cover "$pkg") || {
+              echo "::error::$pkg: go test failed"
+              exit 1
+            }
+            got=$(printf '%s\n' "$out" | sed -n 's/.*coverage: \([0-9.]*\)%.*/\1/p')
+            echo "$pkg: ${got}% (floor ${floor}%)"
+            awk -v g="$got" -v f="$floor" 'BEGIN { exit !(g + 0 >= f + 0) }' || {
+              echo "::error::$pkg coverage fell to ${got}%, floor is ${floor}%"
+              exit 1
+            }
+          }
+          check ./internal/api/ 60
+          check ./internal/acme/ 55
+          check ./internal/model/ 52
 
       - name: Frontend type check and unit tests
         working-directory: frontend
@@ -88,7 +122,7 @@ jobs:
   image:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build the container image
         run: docker build -f backend/Dockerfile -t ddns-by-dnspod:ci .

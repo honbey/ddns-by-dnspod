@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -60,22 +61,26 @@ func newTestServer(t *testing.T, options ...func(*config.Config)) (*Server, *con
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
-	var v4json []ipdetect.Endpoint
-	for _, e := range cfg.IPDetect.V4JSON {
-		v4json = append(v4json, ipdetect.Endpoint{URL: e.URL, Path: e.Path})
+	// The detector walks the ip_pool table now; a fresh test store starts with
+	// no sources, which is enough for the handler tests that use this fixture.
+	var sources []model.IPSource
+	if err := st.DB().Find(&sources).Error; err != nil {
+		t.Fatalf("read ip sources: %v", err)
 	}
-	var v6json []ipdetect.Endpoint
-	for _, e := range cfg.IPDetect.V6JSON {
-		v6json = append(v6json, ipdetect.Endpoint{URL: e.URL, Path: e.Path})
-	}
-	detector := ipdetect.NewWithJSON(cfg.IPDetect.V4, cfg.IPDetect.V6, v4json, v6json, cfg.IPDetect.Timeout)
+	detector := ipdetect.NewFromPool(ipdetect.PoolFromSources(sources), cfg.IPDetect.Timeout)
 	sender := notifier.New(st.Encryptor(), notifier.Config{})
 	executor := ddns.NewExecutor(st, detector, sender, cfg.DNSPod, cfg.Scheduler, cfg.Cache)
 	scheduler := ddns.NewScheduler(st, executor, false)
 
 	certManager := acme.NewManager(st, cfg.ACME, cfg.DNSPod, sender)
 
-	return NewServer(cfg, st, scheduler, detector, sender, auth.New(cfg.OIDC), certManager), cfg
+	srv := NewServer(cfg, st, scheduler, detector, sender, auth.New(cfg.OIDC), certManager)
+	// The certificate checks ask which domains the account owns; answering here
+	// keeps the suite off the network. A test that cares overrides this again.
+	srv.domains = stubDomains(func(context.Context, uint) ([]string, error) {
+		return []string{"example.com", "example.org"}, nil
+	})
+	return srv, cfg
 }
 
 // do performs one request against the real route table
@@ -129,6 +134,13 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return body.Code
 }
 
+// stubDomains answers the certificate name check without DNSPod.
+type stubDomains func(ctx context.Context, accountID uint) ([]string, error)
+
+func (f stubDomains) OwnedDomains(ctx context.Context, accountID uint) ([]string, error) {
+	return f(ctx, accountID)
+}
+
 // newTestAccount inserts an account with a properly encrypted secret.
 // A plaintext secret would fail to decrypt, and everything that builds a
 // DNSPod client decrypts the secret first.
@@ -157,7 +169,7 @@ func newTestTask(t *testing.T, srv *Server) model.DDNSTask {
 	task := model.DDNSTask{
 		AccountID:  account.ID,
 		Domain:     "example.com",
-		SubDomain:  "a",
+		Hosts:      model.HostList{"a"},
 		RecordType: "A",
 	}
 	if err := srv.store.DB().Create(&task).Error; err != nil {

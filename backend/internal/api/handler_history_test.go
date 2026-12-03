@@ -49,8 +49,7 @@ func doCSV(t *testing.T, srv *Server, cfg *config.Config, path, content string) 
 
 type ipChangePoint struct {
 	Family      string `json:"family"`
-	OldIP       string `json:"old_ip"`
-	NewIP       string `json:"new_ip"`
+	IP          string `json:"ip"`
 	DurationSec *int64 `json:"duration_sec"`
 }
 
@@ -65,20 +64,19 @@ func decodeIPChanges(t *testing.T, rec *httptest.ResponseRecorder) []ipChangePoi
 	return got.Data
 }
 
-// The first row of a family only establishes the baseline: it has no previous
-// address, so it carries no duration and plotting it would draw a zero-height
-// bar that looks like an instant change.
-func TestIPChangeStatsSkipsTheBaseline(t *testing.T) {
+// Each chart point is one address and how long it was in place, oldest first.
+// The address still current carries no duration yet.
+func TestIPChangeStatsReportsAddressPeriods(t *testing.T) {
 	srv, cfg := newTestServer(t)
 
 	duration := int64(3600)
-	rows := []model.PublicIPChange{
-		{Family: model.IPFamilyV4, NewIP: "1.1.1.1"},
-		{Family: model.IPFamilyV4, OldIP: "1.1.1.1", NewIP: "2.2.2.2", DurationSec: &duration},
+	rows := []model.PublicIPHistory{
+		{Family: model.IPFamilyV4, IP: "1.1.1.1", DurationSec: &duration, CreatedAt: time.Unix(1700000000, 0)},
+		{Family: model.IPFamilyV4, IP: "2.2.2.2", CreatedAt: time.Unix(1700003600, 0)},
 	}
 	for i := range rows {
 		if err := srv.store.DB().Create(&rows[i]).Error; err != nil {
-			t.Fatalf("seed ip changes: %v", err)
+			t.Fatalf("seed ip history: %v", err)
 		}
 	}
 
@@ -88,14 +86,14 @@ func TestIPChangeStatsSkipsTheBaseline(t *testing.T) {
 	}
 
 	points := decodeIPChanges(t, rec)
-	if len(points) != 1 {
-		t.Fatalf("points = %d, want 1", len(points))
+	if len(points) != 2 {
+		t.Fatalf("points = %d, want 2", len(points))
 	}
-	if points[0].OldIP != "1.1.1.1" || points[0].NewIP != "2.2.2.2" {
-		t.Fatalf("point = %+v, want 1.1.1.1 -> 2.2.2.2", points[0])
+	if points[0].IP != "1.1.1.1" || points[0].DurationSec == nil || *points[0].DurationSec != duration {
+		t.Fatalf("first point = %+v, want 1.1.1.1 lasting %d", points[0], duration)
 	}
-	if points[0].DurationSec == nil || *points[0].DurationSec != duration {
-		t.Fatalf("duration = %v, want %d", points[0].DurationSec, duration)
+	if points[1].IP != "2.2.2.2" || points[1].DurationSec != nil {
+		t.Fatalf("second point = %+v, want 2.2.2.2 still current", points[1])
 	}
 }
 
@@ -104,9 +102,9 @@ func TestIPChangeStatsSkipsTheBaseline(t *testing.T) {
 func TestIPChangeStatsFiltersByFamily(t *testing.T) {
 	srv, cfg := newTestServer(t)
 
-	rows := []model.PublicIPChange{
-		{Family: model.IPFamilyV4, OldIP: "1.1.1.1", NewIP: "2.2.2.2"},
-		{Family: model.IPFamilyV6, OldIP: "2001:db8::1", NewIP: "2001:db8::2"},
+	rows := []model.PublicIPHistory{
+		{Family: model.IPFamilyV4, IP: "2.2.2.2"},
+		{Family: model.IPFamilyV6, IP: "2001:db8::2"},
 	}
 	for i := range rows {
 		if err := srv.store.DB().Create(&rows[i]).Error; err != nil {
@@ -143,10 +141,10 @@ func TestIPChangeStatsWithoutHistory(t *testing.T) {
 }
 
 type ipHistoryPage struct {
-	Items    []model.PublicIPChange `json:"items"`
-	Total    int64                  `json:"total"`
-	Page     int                    `json:"page"`
-	PageSize int                    `json:"page_size"`
+	Items    []model.PublicIPHistory `json:"items"`
+	Total    int64                   `json:"total"`
+	Page     int                     `json:"page"`
+	PageSize int                     `json:"page_size"`
 }
 
 func decodeIPHistory(t *testing.T, rec *httptest.ResponseRecorder) ipHistoryPage {
@@ -160,16 +158,15 @@ func decodeIPHistory(t *testing.T, rec *httptest.ResponseRecorder) ipHistoryPage
 	return got.Data
 }
 
-// The table shows the baseline the chart leaves out: a first row is a fact
-// about when the address was first seen, and only the chart has a reason to
-// hide it.
-func TestListIPHistoryIncludesTheBaseline(t *testing.T) {
+// The table lists every address period newest first, including the one still
+// in place. The lifetime of a replaced address is written on its own row.
+func TestListIPHistoryIncludesEveryPeriod(t *testing.T) {
 	srv, cfg := newTestServer(t)
 
 	duration := int64(3600)
-	rows := []model.PublicIPChange{
-		{Family: model.IPFamilyV4, NewIP: "1.1.1.1", CreatedAt: time.Unix(1700000000, 0)},
-		{Family: model.IPFamilyV4, OldIP: "1.1.1.1", NewIP: "2.2.2.2", DurationSec: &duration, CreatedAt: time.Unix(1700003600, 0)},
+	rows := []model.PublicIPHistory{
+		{Family: model.IPFamilyV4, IP: "1.1.1.1", DurationSec: &duration, CreatedAt: time.Unix(1700000000, 0)},
+		{Family: model.IPFamilyV4, IP: "2.2.2.2", CreatedAt: time.Unix(1700003600, 0)},
 	}
 	for i := range rows {
 		if err := srv.store.DB().Create(&rows[i]).Error; err != nil {
@@ -186,11 +183,11 @@ func TestListIPHistoryIncludesTheBaseline(t *testing.T) {
 	if page.Total != 2 || len(page.Items) != 2 {
 		t.Fatalf("total = %d, items = %d, want 2 and 2", page.Total, len(page.Items))
 	}
-	if page.Items[0].NewIP != "2.2.2.2" {
-		t.Errorf("first item = %+v, want the newest change", page.Items[0])
+	if page.Items[0].IP != "2.2.2.2" || page.Items[0].DurationSec != nil {
+		t.Errorf("first item = %+v, want the current address", page.Items[0])
 	}
-	if page.Items[1].OldIP != "" || page.Items[1].NewIP != "1.1.1.1" {
-		t.Errorf("second item = %+v, want the baseline", page.Items[1])
+	if page.Items[1].IP != "1.1.1.1" || page.Items[1].DurationSec == nil || *page.Items[1].DurationSec != 3600 {
+		t.Errorf("second item = %+v, want 1.1.1.1 lasting 3600s", page.Items[1])
 	}
 }
 
@@ -225,11 +222,11 @@ func TestImportIPHistoryCSV(t *testing.T) {
 		t.Fatalf("result = %+v, want 3 imported and no errors", got.Data)
 	}
 
-	var v6 []model.PublicIPChange
+	var v6 []model.PublicIPHistory
 	if err := srv.store.DB().Where("family = ?", model.IPFamilyV6).Find(&v6).Error; err != nil {
 		t.Fatalf("load the v6 history: %v", err)
 	}
-	if len(v6) != 1 || v6[0].NewIP != "2001:db8::1" {
+	if len(v6) != 1 || v6[0].IP != "2001:db8::1" {
 		t.Fatalf("v6 rows = %+v, want 2001:db8::1", v6)
 	}
 }
@@ -548,5 +545,28 @@ func TestImportIPHistoryRefusesUnusableInput(t *testing.T) {
 	rec = doCSV(t, srv, cfg, "/api/history/ip-changes/import", "time,ip\nnope,nope\n")
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("no usable row -> %d, want 400 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// The list filter follows the renamed result field. A caller asking for FAIL
+// must not get the OK row back because the old query parameter was ignored.
+func TestListHistoryFiltersByResult(t *testing.T) {
+	srv, cfg := newTestServer(t)
+	for _, result := range []string{"OK", "FAIL"} {
+		row := model.DDNSHistory{
+			Domain: "example.com", Host: "home", RecordType: "A", Result: result,
+		}
+		if err := srv.store.DB().Create(&row).Error; err != nil {
+			t.Fatalf("seed %s: %v", result, err)
+		}
+	}
+
+	rec := do(t, srv, cfg, http.MethodGet, "/api/history?result=FAIL", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	items := decodeList[model.DDNSHistory](t, rec.Body.Bytes())
+	if len(items) != 1 || items[0].Result != "FAIL" || items[0].Host != "home" {
+		t.Fatalf("items = %+v, want the single FAIL row for home", items)
 	}
 }

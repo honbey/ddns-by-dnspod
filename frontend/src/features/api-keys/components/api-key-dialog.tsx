@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
@@ -10,19 +10,19 @@ import { listAccounts } from '@/features/accounts/api'
 import { API_KEY_ANY_DOMAIN, type APIKeyInput } from '@/features/api-keys/api'
 import { listDomains } from '@/features/domains/api'
 import { type APIKey } from '@/lib/types'
+import { FieldHelp } from '@/components/field-help'
 import { Button } from '@/components/ui/button'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -41,9 +41,9 @@ import { Switch } from '@/components/ui/switch'
 /** Built per render so the validation messages are translated too. */
 function keySchema(t: TFunction) {
   return z.object({
-    name: z.string().trim().min(1, t('apiKeys.nameRequired')),
+    name: z.string().trim().min(1, t('common.nameRequired')),
     domain: z.string().trim().min(1, t('apiKeys.domainRequired')),
-    account_id: z.number().int().positive(t('apiKeys.accountRequired')),
+    account_id: z.number().int().positive(t('common.selectAccount')),
     enabled: z.boolean(),
   })
 }
@@ -82,11 +82,15 @@ type APIKeyDialogProps = {
  * The scope is one domain, or every one of them: a key that can reach something
  * it was never needed for is how a leaked script becomes a bigger problem than it
  * has to be.
+ *
+ * Presented as a side sheet like every other form, so the list behind it stays
+ * visible and the sheet itself carries a description for assistive technology.
  */
 export function APIKeyDialog({ open, onOpenChange, apiKey, saving, onSubmit }: APIKeyDialogProps) {
   const { t } = useTranslation()
+  const schema = useMemo(() => keySchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(keySchema(t)),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY,
   })
 
@@ -119,116 +123,121 @@ export function APIKeyDialog({ open, onOpenChange, apiKey, saving, onSubmit }: A
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-lg'>
-        <DialogHeader>
-          <DialogTitle>{apiKey ? t('apiKeys.editTitle') : t('apiKeys.addTitle')}</DialogTitle>
-          <DialogDescription>{t('apiKeys.dialogHint')}</DialogDescription>
-        </DialogHeader>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className='w-full gap-0 p-0 sm:max-w-xl'>
+        <SheetHeader className='pe-10'>
+          <SheetTitle>{apiKey ? t('apiKeys.editTitle') : t('apiKeys.createKey')}</SheetTitle>
+          <SheetDescription>{t('apiKeys.dialogHint')}</SheetDescription>
+        </SheetHeader>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(submit)} className='space-y-6'>
-            <FormField
-              control={form.control}
-              name='name'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('apiKeys.nameLabel')}</FormLabel>
-                  <FormControl>
-                    <Input placeholder={t('apiKeys.namePlaceholder')} {...field} />
-                  </FormControl>
-                  <FormDescription>{t('apiKeys.nameHint')}</FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name='domain'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('apiKeys.domainLabel')}</FormLabel>
-                  <Select name={field.name} value={field.value} onValueChange={field.onChange}>
+          <form onSubmit={form.handleSubmit(submit)} className='flex min-h-0 flex-1 flex-col'>
+            <div className='min-h-0 flex-1 space-y-6 overflow-y-auto p-4'>
+              <FormField
+                control={form.control}
+                name='name'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('common.name')}</FormLabel>
                     <FormControl>
-                      <SelectTrigger className='w-full'>
-                        <SelectValue placeholder={t('apiKeys.domainPlaceholder')} />
-                      </SelectTrigger>
+                      <Input placeholder={t('apiKeys.namePlaceholder')} {...field} />
                     </FormControl>
-                    <SelectContent>
-                      <SelectItem value={API_KEY_ANY_DOMAIN}>{t('apiKeys.everyDomain')}</SelectItem>
-                      {(domains.data ?? []).map((domain) => (
-                        <SelectItem key={domain.name} value={domain.name}>
-                          {domain.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormDescription>
-                    {field.value === API_KEY_ANY_DOMAIN
-                      ? t('apiKeys.scopeEveryDomain')
-                      : t('apiKeys.scopeOneDomain')}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-            <FormField
-              control={form.control}
-              name='account_id'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('apiKeys.accountLabel')}</FormLabel>
-                  <Select
-                    name={field.name}
-                    value={field.value ? String(field.value) : ''}
-                    onValueChange={(value) => {
-                      field.onChange(Number(value))
-                      // A named scope has to be a domain of that account, so
-                      // the one picked for the previous account is dropped; the
-                      // wildcard covers any account and stays.
-                      if (form.getValues('domain') !== API_KEY_ANY_DOMAIN) {
-                        form.setValue('domain', '')
-                      }
-                    }}
-                  >
+              <FormField
+                control={form.control}
+                name='domain'
+                render={({ field }) => (
+                  <FormItem>
+                    <div className='flex items-center gap-1.5'>
+                      <FormLabel>{t('ui.domain')}</FormLabel>
+                      <FieldHelp field={t('ui.domain')}>
+                        {field.value === API_KEY_ANY_DOMAIN
+                          ? t('apiKeys.scopeEveryDomain')
+                          : t('apiKeys.scopeOneDomain')}
+                      </FieldHelp>
+                    </div>
+                    <Select name={field.name} value={field.value} onValueChange={field.onChange}>
+                      <FormControl>
+                        <SelectTrigger className='w-full'>
+                          <SelectValue placeholder={t('apiKeys.domainPlaceholder')} />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value={API_KEY_ANY_DOMAIN}>
+                          {t('apiKeys.everyDomain')}
+                        </SelectItem>
+                        {(domains.data ?? []).map((domain) => (
+                          <SelectItem key={domain.name} value={domain.name}>
+                            {domain.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='account_id'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('ui.account')}</FormLabel>
+                    <Select
+                      name={field.name}
+                      value={field.value ? String(field.value) : ''}
+                      onValueChange={(value) => {
+                        field.onChange(Number(value))
+                        // A named scope has to be a domain of that account, so
+                        // the one picked for the previous account is dropped; the
+                        // wildcard covers any account and stays.
+                        if (form.getValues('domain') !== API_KEY_ANY_DOMAIN) {
+                          form.setValue('domain', '')
+                        }
+                      }}
+                    >
+                      <FormControl>
+                        <SelectTrigger className='w-full'>
+                          <SelectValue placeholder={t('apiKeys.accountPlaceholder')} />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {(accounts.data ?? []).map((account) => (
+                          <SelectItem key={account.id} value={String(account.id)}>
+                            {account.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='enabled'
+                render={({ field }) => (
+                  <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
+                    <FormLabel>{t('status.enabled')}</FormLabel>
                     <FormControl>
-                      <SelectTrigger className='w-full'>
-                        <SelectValue placeholder={t('apiKeys.accountPlaceholder')} />
-                      </SelectTrigger>
+                      <Switch
+                        name={field.name}
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
                     </FormControl>
-                    <SelectContent>
-                      {(accounts.data ?? []).map((account) => (
-                        <SelectItem key={account.id} value={String(account.id)}>
-                          {account.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormDescription>{t('apiKeys.accountHint')}</FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+                  </FormItem>
+                )}
+              />
+            </div>
 
-            <FormField
-              control={form.control}
-              name='enabled'
-              render={({ field }) => (
-                <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
-                  <div className='space-y-0.5'>
-                    <FormLabel>{t('apiKeys.enabledLabel')}</FormLabel>
-                    <FormDescription>{t('apiKeys.enabledHint')}</FormDescription>
-                  </div>
-                  <FormControl>
-                    <Switch checked={field.value} onCheckedChange={field.onChange} />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
-
-            <DialogFooter>
+            <SheetFooter className='border-t'>
               <Button
                 type='button'
                 size='sm'
@@ -240,12 +249,12 @@ export function APIKeyDialog({ open, onOpenChange, apiKey, saving, onSubmit }: A
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {apiKey ? t('common.saveChanges') : t('apiKeys.createKey')}
+                {apiKey ? t('common.save') : t('apiKeys.createKey')}
               </Button>
-            </DialogFooter>
+            </SheetFooter>
           </form>
         </Form>
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   )
 }

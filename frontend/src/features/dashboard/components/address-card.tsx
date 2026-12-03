@@ -12,7 +12,6 @@ type AddressCardProps = {
   icon: React.ElementType
   ip?: string
   available?: boolean
-  message?: string
   /**
    * Seconds since this family last changed, from the change log rather than
    * from a clock started at page load. Null when nothing has been recorded yet.
@@ -34,7 +33,6 @@ export function AddressCard({
   icon: Icon,
   ip,
   available,
-  message,
   sinceSec,
   loading,
 }: AddressCardProps) {
@@ -47,10 +45,24 @@ export function AddressCard({
     <Card
       aria-disabled={noEgress || undefined}
       data-disabled={noEgress || undefined}
-      className={cn(noEgress && 'border-muted bg-muted/30')}
+      className={cn('h-full w-full', noEgress && 'border-muted bg-muted/30')}
     >
       <CardHeader className='flex flex-row items-center justify-between gap-2 space-y-0'>
-        <CardTitle className={cn('text-sm font-medium', noEgress && 'text-muted-foreground')}>
+        <CardTitle
+          className={cn(
+            'flex items-center gap-2 text-sm font-medium',
+            noEgress && 'text-muted-foreground'
+          )}
+        >
+          {!loading ? (
+            <span
+              aria-hidden='true'
+              className={cn(
+                'signal-dot size-1.5 rounded-full bg-current',
+                noEgress ? 'text-muted-foreground' : available ? 'text-success' : 'text-warning'
+              )}
+            />
+          ) : null}
           {label}
         </CardTitle>
         <Icon
@@ -63,7 +75,11 @@ export function AddressCard({
           <Skeleton className='h-8 w-52' />
         ) : available && ip ? (
           <>
-            <Paste value={ip} label={label} className='[&_code]:text-2xl [&_code]:font-semibold' />
+            <Paste
+              value={ip}
+              label={label}
+              className='[&_code]:text-2xl [&_code]:font-semibold [&_code]:tracking-tight [&_code]:tabular-nums'
+            />
             <p className='text-muted-foreground text-xs'>
               {sinceSec == null
                 ? t('dashboard.noChangeYet')
@@ -71,10 +87,7 @@ export function AddressCard({
             </p>
           </>
         ) : (
-          <div
-            className='text-muted-foreground flex items-center gap-2 text-sm'
-            title={message || undefined}
-          >
+          <div className='text-muted-foreground flex items-center gap-2 text-sm'>
             <StateIcon aria-hidden='true' className='size-4 shrink-0' />
             <span>
               {noEgress

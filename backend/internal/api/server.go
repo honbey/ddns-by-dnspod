@@ -2,6 +2,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -31,16 +33,38 @@ type cachedClient struct {
 	expires time.Time
 }
 
+// errClientStale is answered when a build loses the race against an account
+// change: the credentials it was made from are already dropped, so the caller
+// is asked to retry rather than handed a client built on the old ones.
+var errClientStale = errors.New("the account changed while its client was being built, retry the request")
+
+// clientBuild is a one-per-account placeholder. Requests for the same account
+// wait on it and reuse the outcome instead of each opening their own DB row
+// and decryption.
+type clientBuild struct {
+	done  chan struct{}
+	cli   *dnspod.Client
+	err   error
+	stale bool
+}
+
 // clientCache reuses DNSPod clients per account, so their read caches survive
 // across requests instead of being dropped with a per-request client
 type clientCache struct {
-	mu      sync.Mutex
-	ttl     time.Duration
-	clients map[uint]cachedClient
+	mu       sync.Mutex
+	ttl      time.Duration
+	clients  map[uint]cachedClient
+	building map[uint]*clientBuild
+	versions map[uint]uint64
 }
 
 func newClientCache(ttl time.Duration) *clientCache {
-	return &clientCache{ttl: ttl, clients: make(map[uint]cachedClient)}
+	return &clientCache{
+		ttl:      ttl,
+		clients:  make(map[uint]cachedClient),
+		building: make(map[uint]*clientBuild),
+		versions: make(map[uint]uint64),
+	}
 }
 
 func (cc *clientCache) removeExpiredLocked(now time.Time) {
@@ -52,36 +76,83 @@ func (cc *clientCache) removeExpiredLocked(now time.Time) {
 }
 
 // getOrBuild returns the cached client, building and storing it when the entry
-// is missing or expired.
+// is missing or expired. The build runs outside the lock: only the placeholder
+// is held under it, so one slow account cannot delay every other account.
 //
-// The build runs under the lock so that an invalidation cannot be undone: the
-// handlers that change an account drop its entry after committing, and without
-// this a request that read the row before that commit landed would put the
-// client it built from the old credentials back, where it stays valid for a
-// whole TTL. Expired entries are swept here as well, because the only other
-// time they are dropped is a lookup of that same account.
+// The placeholder is installed under the same lock hold that decided it is
+// missing. Deciding and installing in two steps would let two cold-start
+// requests each install their own and overwrite the other, turning one build
+// into several.
+//
+// A version counter keeps the old race from coming back. An account change
+// bumps it while dropping the client; a build that started before that commit
+// sees the mismatch and is discarded rather than cached with stale credentials.
 func (cc *clientCache) getOrBuild(id uint, build func() (*dnspod.Client, error)) (*dnspod.Client, error) {
 	cc.mu.Lock()
-	defer cc.mu.Unlock()
-
 	now := time.Now()
 	cc.removeExpiredLocked(now)
 	if c, ok := cc.clients[id]; ok && now.Before(c.expires) {
+		cc.mu.Unlock()
 		return c.client, nil
 	}
-
-	cli, err := build()
-	if err != nil {
-		return nil, err
+	if ongoing, ok := cc.building[id]; ok {
+		cc.mu.Unlock()
+		<-ongoing.done
+		if ongoing.err != nil {
+			return nil, ongoing.err
+		}
+		if ongoing.stale {
+			// The build finished but was dropped for stale credentials.
+			// Retrying here would only rebuild on the same losing race, so
+			// the caller is asked to retry the request instead.
+			return nil, errClientStale
+		}
+		return ongoing.cli, nil
 	}
-	cc.clients[id] = cachedClient{client: cli, expires: now.Add(cc.ttl)}
-	return cli, nil
+	version := cc.versions[id]
+	ongoing := &clientBuild{done: make(chan struct{})}
+	cc.building[id] = ongoing
+	cc.mu.Unlock()
+
+	return cc.build(id, version, ongoing, build)
 }
 
-// remove drops a cached client, used when an account changes or is deleted
+// build runs one client build, releasing the per-account placeholder whatever
+// the outcome - including a panic inside the build, which would otherwise
+// leave the next caller for this account waiting forever.
+func (cc *clientCache) build(id uint, version uint64, ongoing *clientBuild, build func() (*dnspod.Client, error)) (cli *dnspod.Client, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			cli, err = nil, fmt.Errorf("panic building the client: %v", r)
+		}
+		cc.mu.Lock()
+		delete(cc.building, id)
+		stored := err == nil && cc.versions[id] == version
+		if stored {
+			cc.clients[id] = cachedClient{client: cli, expires: time.Now().Add(cc.ttl)}
+		}
+		ongoing.cli, ongoing.err = cli, err
+		ongoing.stale = !stored && err == nil
+		close(ongoing.done)
+		cc.mu.Unlock()
+		if !stored && err == nil {
+			cli, err = nil, errClientStale
+		}
+	}()
+
+	return build()
+}
+
+// remove drops a cached client, used when an account changes or is deleted.
+// The version entry stays behind either way: a build that started before the
+// drop compares against it to decide its result is stale, and deleting the
+// entry would make that comparison pass again. That leaves one 8-byte entry
+// per account ever created - unbounded in principle, but accounts are created
+// by a human in a settings page, so the map stays a rounding error.
 func (cc *clientCache) remove(id uint) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
+	cc.versions[id]++
 	delete(cc.clients, id)
 }
 
@@ -95,11 +166,39 @@ type Server struct {
 	verifier  *auth.Verifier
 	acme      *acme.Manager
 	clients   *clientCache
+	// domains answers which domains an account holds, which is what a
+	// certificate name is checked against. An interface rather than a call into
+	// the client cache, so a test can answer it without reaching DNSPod.
+	domains domainCatalog
+}
+
+// domainCatalog is the one question the certificate name check asks.
+type domainCatalog interface {
+	OwnedDomains(ctx context.Context, accountID uint) ([]string, error)
+}
+
+// dnspodCatalog reads the answer through the account's own credentials.
+type dnspodCatalog struct{ server *Server }
+
+func (c dnspodCatalog) OwnedDomains(ctx context.Context, accountID uint) ([]string, error) {
+	cli, err := c.server.clientFor(accountID)
+	if err != nil {
+		return nil, err
+	}
+	domains, err := cli.ListDomains(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(domains))
+	for i := range domains {
+		names = append(names, domains[i].Name)
+	}
+	return names, nil
 }
 
 // NewServer builds the API server
 func NewServer(cfg *config.Config, st *store.Store, sch *ddns.Scheduler, det *ipdetect.Detector, snd *notifier.Sender, v *auth.Verifier, certs *acme.Manager) *Server {
-	return &Server{
+	s := &Server{
 		cfg:       cfg,
 		store:     st,
 		scheduler: sch,
@@ -109,6 +208,8 @@ func NewServer(cfg *config.Config, st *store.Store, sch *ddns.Scheduler, det *ip
 		acme:      certs,
 		clients:   newClientCache(clientCacheTTL),
 	}
+	s.domains = dnspodCatalog{server: s}
+	return s
 }
 
 // clientFor builds a DNSPod client for an account; accountID 0 means the default account.

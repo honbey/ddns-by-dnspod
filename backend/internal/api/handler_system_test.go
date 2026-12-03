@@ -30,7 +30,9 @@ func TestFrontendConfigReportsTheCapabilities(t *testing.T) {
 	if _, wrapped := body["data"]; wrapped {
 		t.Fatalf("the answer is wrapped, which the bundle does not expect: %s", rec.Body.String())
 	}
-	for _, key := range []string{"appName", "apiBaseUrl", "authRequired", "acmeEnabled", "oidc"} {
+	for _, key := range []string{
+		"appName", "apiBaseUrl", "authRequired", "acmeEnabled", "acmeDefaultRenewCron", "repoUrl", "oidc",
+	} {
 		if _, ok := body[key]; !ok {
 			t.Fatalf("%q is missing from the answer: %s", key, rec.Body.String())
 		}
@@ -43,6 +45,27 @@ func TestFrontendConfigReportsTheCapabilities(t *testing.T) {
 	}
 	if enabled, _ := body["acmeEnabled"].(bool); enabled {
 		t.Fatalf("acmeEnabled is true with the manager off: %s", rec.Body.String())
+	}
+}
+
+// The answer speaks v4/v6 like the request, not the detector's A/AAAA.
+func TestCurrentIPAnswersInTheRequestedFamily(t *testing.T) {
+	srv, cfg := newTestServer(t)
+
+	rec := do(t, srv, cfg, http.MethodGet, "/api/ip?family=v6", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Data struct {
+			Family string `json:"family"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode the answer: %v (%s)", err, rec.Body.String())
+	}
+	if body.Data.Family != "v6" {
+		t.Fatalf("family = %q, want v6: %s", body.Data.Family, rec.Body.String())
 	}
 }
 

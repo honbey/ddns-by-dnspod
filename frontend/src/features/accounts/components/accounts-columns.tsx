@@ -5,7 +5,6 @@ import { type Account } from '@/lib/types'
 import { formatTime } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { DataTableColumnHeader } from '@/components/data-table'
+import { selectColumn } from '@/components/data-table/select-column'
 
 export type AccountRowActions = {
   onEdit: (account: Account) => void
@@ -31,38 +31,16 @@ export type AccountRowActions = {
 export function useAccountsColumns(actions: AccountRowActions): ColumnDef<Account>[] {
   const { t } = useTranslation()
   return [
-    {
-      id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          checked={
-            table.getIsAllPageRowsSelected() ||
-            (table.getIsSomePageRowsSelected() && 'indeterminate')
-          }
-          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-          aria-label={t('common.selectAll')}
-          className='translate-y-[2px]'
-        />
-      ),
-      cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label={t('common.selectRow')}
-          className='translate-y-[2px]'
-        />
-      ),
-      enableSorting: false,
-      enableHiding: false,
-      meta: { className: 'w-8' },
-    },
+    selectColumn<Account>(t),
     {
       id: 'name',
       accessorFn: (account) => account.name,
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.name')} />,
       cell: ({ row }) => (
         <div className='flex items-center gap-2'>
-          <span className='truncate font-medium'>{row.original.name}</span>
+          <span className='truncate font-medium' title={row.original.name}>
+            {row.original.name}
+          </span>
           {row.original.is_default ? (
             <Badge variant='secondary'>{t('common.isDefault')}</Badge>
           ) : null}
@@ -75,13 +53,16 @@ export function useAccountsColumns(actions: AccountRowActions): ColumnDef<Accoun
       accessorFn: (account) => account.secret_id,
       header: ({ column }) => <DataTableColumnHeader column={column} title='SecretId' />,
       cell: ({ row }) => (
-        <span className='block truncate font-mono text-xs'>{row.original.secret_id}</span>
+        <span className='block truncate font-mono text-xs' title={row.original.secret_id}>
+          {row.original.secret_id}
+        </span>
       ),
     },
     {
       id: 'key_hint',
       accessorFn: (account) => account.key_hint,
-      header: () => <div className='text-sm font-medium'>{t('ui.key')}</div>,
+      // The product's own word, like SecretId beside it: neither is translated.
+      header: () => <div className='text-sm font-medium'>SecretKey</div>,
       cell: ({ row }) => (
         <span className='text-muted-foreground font-mono text-xs'>
           {row.original.key_hint || '-'}

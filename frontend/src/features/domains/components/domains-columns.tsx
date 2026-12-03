@@ -3,9 +3,9 @@ import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, Settings2 } from 'lucide-react'
 import { type Domain } from '@/lib/types'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DataTableColumnHeader } from '@/components/data-table'
+import { StatusBadge } from '@/components/data-table/status-badge'
 
 export type DomainRowActions = {
   onImport: (domain: Domain) => void
@@ -42,9 +42,7 @@ export function useDomainsColumns(
     {
       id: 'name',
       accessorFn: (domain) => domain.name,
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('domains.domainColumn')} />
-      ),
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.domain')} />,
       cell: ({ row }) => (
         <Button asChild variant='link' className='h-auto p-0 font-medium'>
           <Link
@@ -85,16 +83,12 @@ export function useDomainsColumns(
     },
     {
       id: 'status',
-      accessorFn: (domain) => domain.status,
+      // Domains answer enable/disable where records answer ENABLE/DISABLE; the
+      // filter speaks on/off like every other table.
+      accessorFn: (domain) => (domain.status === 'enable' ? 'on' : 'off'),
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('domains.statusColumn')} />
-      ),
-      cell: ({ row }) => (
-        <Badge variant={row.original.status === 'enable' ? 'default' : 'secondary'}>
-          {row.original.status}
-        </Badge>
-      ),
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.status')} />,
+      cell: ({ row }) => <StatusBadge status={row.original.status} />,
       meta: { className: 'w-28' },
     },
     {

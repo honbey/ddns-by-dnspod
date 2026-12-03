@@ -1,14 +1,18 @@
 import { useTranslation } from 'react-i18next'
 import { type TFunction } from 'i18next'
-import { useEffect } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Loader2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { listAccounts } from '@/features/accounts/api'
 import { type CertificateInput } from '@/features/certificates/api'
+import { defaultRenewCron, defaultRenewHour } from '@/lib/config'
+import { certificateCronPresets, describeCron, isValidCron } from '@/lib/cron'
 import { type Certificate } from '@/lib/types'
+import { FieldHelp } from '@/components/field-help'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -36,6 +40,13 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { NotificationBindingsField } from '@/features/notifications/components/notification-bindings-field'
+import {
+  bindingsFrom,
+  bindingsToInput,
+  validateBindings,
+  type BindingValue,
+} from '@/features/notifications/components/binding-types'
 import { Textarea } from '@/components/ui/textarea'
 import { KEY_TYPES, formatNames, parseNames } from './certificate-types'
 
@@ -47,38 +58,68 @@ function certificateSchema(t: TFunction) {
     name: z
       .string()
       .trim()
-      .min(1, t('certificates.nameRequiredEmpty'))
-      .regex(NAME_RE, t('certificates.nameRequired')),
-    account_id: z.number().int().positive(t('certificates.accountRequired')),
+      .min(1, t('common.nameRequired'))
+      .regex(NAME_RE, t('certificates.nameInvalid')),
+    account_id: z.number().int().positive(t('common.selectAccount')),
     domains: z.string().trim().min(1, t('certificates.domainsRequired')),
     key_type: z.string().trim().min(1, t('certificates.keyTypeRequired')),
     output_dir: z.string().trim(),
-    auto_renew: z.boolean(),
+    renew_cron: z
+      .string()
+      .trim()
+      .refine(
+        // @every is an interval, not a schedule: the server ticks once a minute
+        // and matches the expression against it, so an interval would never fire
+        // (or fire on every tick). Five fields and the calendar descriptors do.
+        (value) => value === '' || (!value.trim().startsWith('@every') && isValidCron(value)),
+        t('certificates.renewCronInvalid')
+      ),
+    // One message for every way the number can be wrong: zod's own wording is
+    // English, and the input is held to a whole number so it never reaches that.
+    renew_before_days: z
+      .number()
+      .refine(
+        (value) => Number.isInteger(value) && value >= 0 && value <= 60,
+        t('certificates.renewBeforeRange')
+      ),
     notify_on_issue: z.boolean(),
   })
 }
 
+/** What the expression means, when it means something other than itself. */
+function cronWords(expr: string, t: TFunction): string {
+  const trimmed = expr.trim()
+  if (!trimmed) return t('certificates.renewManual')
+  const words = describeCron(trimmed, t)
+  return words === trimmed ? '' : words
+}
+
 type FormValues = z.infer<ReturnType<typeof certificateSchema>>
 
-const EMPTY: FormValues = {
-  name: '',
-  account_id: 0,
-  domains: '',
-  key_type: 'ec256',
-  output_dir: '',
-  auto_renew: true,
-  notify_on_issue: true,
+/** The blank form, with the deployment's own starting schedule. */
+function emptyValues(): FormValues {
+  return {
+    name: '',
+    account_id: 0,
+    domains: '',
+    key_type: 'ec256',
+    output_dir: '',
+    renew_cron: defaultRenewCron(),
+    renew_before_days: 0,
+    notify_on_issue: true,
+  }
 }
 
 function valuesFor(cert: Certificate | null): FormValues {
-  if (!cert) return EMPTY
+  if (!cert) return emptyValues()
   return {
     name: cert.name,
     account_id: cert.account_id,
     domains: formatNames(cert.domains),
     key_type: cert.key_type,
     output_dir: cert.output_dir,
-    auto_renew: cert.auto_renew,
+    renew_cron: cert.renew_cron,
+    renew_before_days: cert.renew_before_days,
     notify_on_issue: cert.notify_on_issue,
   }
 }
@@ -110,17 +151,22 @@ export function CertificateDialog({
   onSubmit,
 }: CertificateDialogProps) {
   const { t } = useTranslation()
+  const [bindings, setBindings] = useState<BindingValue[]>([])
+  // The shortcuts name the hour the deployment checks at, not a second copy of
+  // it: clicking one must not move a schedule to another hour.
+  const presets = certificateCronPresets(defaultRenewHour())
+  const schema = useMemo(() => certificateSchema(t), [t])
   const form = useForm<FormValues>({
-    resolver: zodResolver(certificateSchema(t)),
-    defaultValues: EMPTY,
+    resolver: zodResolver(schema),
+    defaultValues: emptyValues(),
   })
 
   useEffect(() => {
-    if (open) form.reset(valuesFor(certificate))
+    if (open) {
+      form.reset(valuesFor(certificate))
+      setBindings(bindingsFrom(certificate?.notifications ?? []))
+    }
   }, [open, certificate, form])
-
-  const rawNames = form.watch('domains')
-  const names = parseNames(rawNames)
 
   const accounts = useQuery({
     queryKey: ['accounts'],
@@ -129,24 +175,29 @@ export function CertificateDialog({
   })
 
   function submit(values: FormValues) {
+    const problem = validateBindings(bindings, t)
+    if (problem) {
+      toast.error(problem)
+      return
+    }
     void onSubmit({
       name: values.name,
       account_id: values.account_id,
       domains: parseNames(values.domains),
       key_type: values.key_type,
       output_dir: values.output_dir,
-      auto_renew: values.auto_renew,
+      renew_cron: values.renew_cron,
+      renew_before_days: values.renew_before_days,
       notify_on_issue: values.notify_on_issue,
+      notifications: bindingsToInput(bindings),
     })
   }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className='w-full gap-0 p-0 sm:max-w-xl'>
-        <SheetHeader className='border-b pe-10'>
-          <SheetTitle>
-            {certificate ? t('certificates.editTitle') : t('certificates.addTitle')}
-          </SheetTitle>
+        <SheetHeader className='pe-10'>
+          <SheetTitle>{t('certificates.add')}</SheetTitle>
           <SheetDescription>{t('certificates.dialogHint')}</SheetDescription>
         </SheetHeader>
 
@@ -159,11 +210,10 @@ export function CertificateDialog({
                   name='name'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('certificates.nameLabel')}</FormLabel>
+                      <FormLabel>{t('common.name')}</FormLabel>
                       <FormControl>
                         <Input placeholder={t('certificates.namePlaceholder')} {...field} />
                       </FormControl>
-                      <FormDescription>{t('certificates.directoryHint')}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -173,7 +223,7 @@ export function CertificateDialog({
                   name='account_id'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('certificates.accountColumn')}</FormLabel>
+                      <FormLabel>{t('ui.account')}</FormLabel>
                       <Select
                         name={field.name}
                         value={field.value ? String(field.value) : ''}
@@ -188,12 +238,11 @@ export function CertificateDialog({
                           {(accounts.data ?? []).map((account) => (
                             <SelectItem key={account.id} value={String(account.id)}>
                               {account.name}
-                              {account.is_default ? ' (default)' : ''}
+                              {account.is_default ? t('common.defaultSuffix') : ''}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
-                      <FormDescription>{t('certificates.accountHint')}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -205,7 +254,12 @@ export function CertificateDialog({
                 name='domains'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('certificates.domainsLabel')}</FormLabel>
+                    <div className='flex items-center gap-1.5'>
+                      <FormLabel>{t('certificates.domainsLabel')}</FormLabel>
+                      <FieldHelp field={t('certificates.domainsLabel')}>
+                        {t('certificates.domainsTooltip')}
+                      </FieldHelp>
+                    </div>
                     <FormControl>
                       <Textarea
                         rows={4}
@@ -214,13 +268,6 @@ export function CertificateDialog({
                         {...field}
                       />
                     </FormControl>
-                    <FormDescription>
-                      {t('certificates.domainsHint')}{' '}
-                      {names.length > 0
-                        ? t('certificates.domainsCount', { count: names.length })
-                        : t('certificates.domainsSubject')}{' '}
-                      {t('certificates.domainsWildcard')} <code>*.example.com</code>.
-                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -232,7 +279,7 @@ export function CertificateDialog({
                   name='key_type'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('ui.key')}</FormLabel>
+                      <FormLabel>{t('certificates.keyTypeLabel')}</FormLabel>
                       <Select name={field.name} value={field.value} onValueChange={field.onChange}>
                         <FormControl>
                           <SelectTrigger className='w-full'>
@@ -247,9 +294,6 @@ export function CertificateDialog({
                           ))}
                         </SelectContent>
                       </Select>
-                      <FormDescription>
-                        {KEY_TYPES.find((option) => option.id === field.value)?.hint ?? ''}
-                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -259,40 +303,96 @@ export function CertificateDialog({
                   name='output_dir'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('certificates.directoryLabel')}</FormLabel>
+                      <div className='flex items-center gap-1.5'>
+                        <FormLabel>{t('certificates.directoryLabel')}</FormLabel>
+                        <FieldHelp field={t('certificates.directoryLabel')}>
+                          {t('certificates.outputDirHint')}
+                        </FieldHelp>
+                      </div>
                       <FormControl>
                         <Input placeholder={t('certificates.namePlaceholder')} {...field} />
                       </FormControl>
-                      <FormDescription>{t('certificates.outputDirHint')}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
               </div>
 
-              <div className='grid items-start gap-4 sm:grid-cols-2'>
+              <FormField
+                control={form.control}
+                name='renew_cron'
+                render={({ field }) => (
+                  <FormItem>
+                    <div className='flex items-center gap-1.5'>
+                      <FormLabel>{t('certificates.renewCronLabel')}</FormLabel>
+                      <FieldHelp field={t('certificates.renewCronLabel')} announce={false}>
+                        {canIssue
+                          ? t('certificates.renewCronHint')
+                          : t('certificates.renewHintOff')}
+                      </FieldHelp>
+                    </div>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        className='font-mono'
+                        placeholder={defaultRenewCron()}
+                        disabled={!canIssue}
+                      />
+                    </FormControl>
+                    {/* The words only when they say more than the expression
+                        already does; an unknown schedule is left to the input,
+                        without an empty line under it. */}
+                    {cronWords(field.value, t) ? (
+                      <FormDescription>{cronWords(field.value, t)}</FormDescription>
+                    ) : null}
+                    <div className='flex flex-wrap gap-2 pt-1'>
+                      {presets.map((preset) => (
+                        <Button
+                          key={preset.value}
+                          type='button'
+                          size='sm'
+                          variant='outline'
+                          disabled={!canIssue}
+                          onClick={() =>
+                            form.setValue('renew_cron', preset.value, { shouldValidate: true })
+                          }
+                        >
+                          {t(preset.key)}
+                        </Button>
+                      ))}
+                    </div>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* The window and the switch are the same height once the hint
+                  moves behind its button: the two controls line up. */}
+              <div className='grid items-end gap-4 sm:grid-cols-2'>
                 <FormField
                   control={form.control}
-                  name='auto_renew'
+                  name='renew_before_days'
                   render={({ field }) => (
-                    <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
-                      <div className='space-y-0.5'>
-                        <FormLabel>{t('certificates.renewLabel')}</FormLabel>
-                        <FormDescription>
-                          {canIssue
-                            ? t('certificates.renewHintOn')
-                            : t('certificates.renewHintOff')}
-                        </FormDescription>
+                    <FormItem>
+                      <div className='flex items-center gap-1.5'>
+                        <FormLabel>{t('certificates.renewBeforeLabel')}</FormLabel>
+                        <FieldHelp field={t('certificates.renewBeforeLabel')}>
+                          {t('certificates.renewBeforeHint')}
+                        </FieldHelp>
                       </div>
                       <FormControl>
-                        {/* Kept as it stands rather than switched off: it is
-                            what will happen once issuance is turned back on. */}
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                          disabled={!canIssue}
+                        <Input
+                          type='number'
+                          min={0}
+                          max={60}
+                          value={field.value}
+                          onChange={(event) => {
+                            const next = Number(event.target.value)
+                            field.onChange(Number.isFinite(next) ? next : 0)
+                          }}
                         />
                       </FormControl>
+                      <FormMessage />
                     </FormItem>
                   )}
                 />
@@ -300,18 +400,30 @@ export function CertificateDialog({
                   control={form.control}
                   name='notify_on_issue'
                   render={({ field }) => (
-                    <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
-                      <div className='space-y-0.5'>
+                    <FormItem className='flex h-9 items-center justify-between gap-3 space-y-0 rounded-md border px-3'>
+                      <div className='flex items-center gap-1.5'>
                         <FormLabel>{t('certificates.notifyLabel')}</FormLabel>
-                        <FormDescription>{t('certificates.notifyHint')}</FormDescription>
+                        <FieldHelp field={t('certificates.notifyLabel')}>
+                          {t('certificates.notifyHint')}
+                        </FieldHelp>
                       </div>
                       <FormControl>
-                        <Switch checked={field.value} onCheckedChange={field.onChange} />
+                        <Switch
+                          name={field.name}
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
                       </FormControl>
                     </FormItem>
                   )}
                 />
               </div>
+
+              <NotificationBindingsField
+                value={bindings}
+                onChange={setBindings}
+                event='certificate'
+              />
             </div>
 
             <SheetFooter className='border-t'>
@@ -322,11 +434,11 @@ export function CertificateDialog({
                 disabled={saving}
                 onClick={() => onOpenChange(false)}
               >
-                {t('common.cancel')}
+                {t('common.close')}
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {certificate ? t('common.saveChanges') : t('certificates.addTitle')}
+                {t('certificates.add')}
               </Button>
             </SheetFooter>
           </form>

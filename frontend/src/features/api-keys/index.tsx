@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { KeyRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { listAccounts } from '@/features/accounts/api'
@@ -12,9 +12,13 @@ import {
   updateAPIKey,
 } from '@/features/api-keys/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { finishRemoval } from '@/lib/dialogs'
+import { BULK_ACTION_CONCURRENCY, deleteBounded, mapBounded } from '@/lib/lists'
+import { swallowReportedError } from '@/lib/query-client'
 import { type APIKey } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { AddIcon } from '@/components/icons/add-icon'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ErrorState } from '@/components/error-state'
@@ -30,7 +34,7 @@ import { APIKeysTable } from './components/api-keys-table'
 /**
  * Credentials for scripts.
  *
- * Issued rather than edited into existence: the plaintext comes back once, at
+ * Created rather than edited into existence: the plaintext comes back once, at
  * creation, because only a prefix is stored.
  */
 export function APIKeys() {
@@ -41,7 +45,7 @@ export function APIKeys() {
 
   const [editing, setEditing] = useState<APIKey | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [issued, setIssued] = useState<{ name: string; domain: string; secret: string } | null>(
+  const [created, setCreated] = useState<{ name: string; domain: string; secret: string } | null>(
     null
   )
   const [removing, setRemoving] = useState<APIKey[] | null>(null)
@@ -62,7 +66,7 @@ export function APIKeys() {
       if ('key' in result) {
         // The one moment the plaintext exists, so it is surfaced before the list
         // is even looked at again.
-        setIssued({
+        setCreated({
           name: result.api_key.name,
           domain: result.api_key.domain,
           secret: result.key,
@@ -75,23 +79,29 @@ export function APIKeys() {
 
   const { mutateAsync: toggle } = useMutation({
     mutationFn: (apiKey: APIKey) => updateAPIKey(apiKey.id, { enabled: !apiKey.enabled }),
-    onSuccess: async () => {
+    onSuccess: async (_updated, apiKey) => {
       await invalidate()
-      toast.success(t('apiKeys.switched'))
+      toast.success(t(apiKey.enabled ? 'apiKeys.switchedOff' : 'apiKeys.switchedOn'))
     },
     onError: (error) => handleServerError(error, t('apiKeys.switchFailed')),
   })
 
   const { mutateAsync: remove, isPending: removingPending } = useMutation({
     mutationFn: async (selected: APIKey[]) => {
-      for (const apiKey of selected) await deleteAPIKey(apiKey.id)
+      return deleteBounded(selected, (apiKey) => deleteAPIKey(apiKey.id))
     },
-    onSuccess: () => toast.success(t('apiKeys.removed')),
-    onSettled: async () => {
-      // Runs on failure too; see removeSelected in records for the reasoning.
-      await invalidate()
-      setRemoving(null)
+    onSuccess: ({ deleted, failed, firstError }) => {
+      if (deleted === 0 && failed === 0) return
+      if (failed === 0) toast.success(t('apiKeys.deleted'))
+      else if (deleted === 0) {
+        if (firstError) handleServerError(firstError, t('common.removeFailed'))
+        else toast.error(t('common.removeFailed'))
+      } else {
+        toast.warning(t('common.removedPartial', { deleted, failed }))
+        if (firstError) handleServerError(firstError, t('common.removeFailed'))
+      }
     },
+    onSettled: () => finishRemoval(invalidate, () => setRemoving(null)),
   })
 
   const actions = useMemo<APIKeyRowActions>(
@@ -114,7 +124,7 @@ export function APIKeys() {
         <ProfileDropdown />
       </Header>
 
-      <Main className='flex flex-1 flex-col gap-4'>
+      <Main fixed className='flex min-h-0 flex-1 flex-col gap-4'>
         <PageHeading
           title={t('nav.apiKeys')}
           subtitle={t('apiKeys.subtitle')}
@@ -126,13 +136,13 @@ export function APIKeys() {
                 setDialogOpen(true)
               }}
             >
-              <Plus className='size-4' />
-              {t('apiKeys.createButton')}
+              <AddIcon icon={KeyRound} plusPosition='top-left' />
+              {t('apiKeys.createKey')}
             </Button>
           }
         />
 
-        {keys.isError ? (
+        {keys.isError && !keys.data ? (
           <ErrorState onRetry={() => void keys.refetch()} />
         ) : (
           <APIKeysTable
@@ -141,11 +151,13 @@ export function APIKeys() {
             actions={actions}
             accountNames={accountNames}
             onBulkSetEnabled={(selected, enabled) =>
-              selected
-                .filter((apiKey) => apiKey.enabled !== enabled)
-                // Toasted by the mutation's own onError; caught only so the
-                // rejection is not left unhandled.
-                .forEach((apiKey) => void toggle(apiKey).catch(() => {}))
+              void mapBounded(
+                selected.filter((apiKey) => apiKey.enabled !== enabled),
+                BULK_ACTION_CONCURRENCY,
+                async (apiKey) => {
+                  await toggle(apiKey).catch(swallowReportedError)
+                }
+              )
             }
             onBulkDelete={setRemoving}
           />
@@ -158,19 +170,17 @@ export function APIKeys() {
         apiKey={editing}
         saving={saving}
         onSubmit={async (input) => {
-          // Toasted by the global mutation handler with the server's wording;
-          // caught only so the rejection is not left unhandled.
-          await save({ id: editing?.id, input }).catch(() => {})
+          await save({ id: editing?.id, input }).catch(swallowReportedError)
         }}
       />
 
       <APIKeyCreatedDialog
-        open={issued !== null}
+        open={created !== null}
         onOpenChange={(open) => {
-          if (!open) setIssued(null)
+          if (!open) setCreated(null)
         }}
-        domain={issued?.domain ?? ''}
-        secret={issued?.secret ?? ''}
+        domain={created?.domain ?? ''}
+        secret={created?.secret ?? ''}
       />
 
       <ConfirmDialog
@@ -182,14 +192,12 @@ export function APIKeys() {
         isLoading={removingPending}
         title={
           removing?.length === 1
-            ? `Revoke ${removing[0]?.name}?`
-            : `Revoke ${removing?.length ?? 0} keys?`
+            ? t('common.deleteOne', { name: removing[0]?.name ?? '' })
+            : t('apiKeys.deleteMany', { count: removing?.length ?? 0 })
         }
-        desc={t('apiKeys.revokeDescription')}
-        confirmText={t('apiKeys.revoke')}
-        // Toasted by the global mutation handler; caught only so the rejection
-        // is not left unhandled.
-        handleConfirm={() => void remove(removing ?? []).catch(() => {})}
+        desc={t('apiKeys.deleteDescription')}
+        confirmText={t('common.delete')}
+        handleConfirm={() => void remove(removing ?? []).catch(swallowReportedError)}
       />
     </>
   )

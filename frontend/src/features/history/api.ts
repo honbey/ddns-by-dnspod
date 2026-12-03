@@ -6,10 +6,10 @@
  */
 import { request, type Query } from '@/lib/http'
 import type {
-  IPChangePoint,
+  IPHistoryPoint,
   IPHistoryImportResult,
   PagedHistoryEntry,
-  PagedIPChange,
+  PagedIPHistory,
 } from '@/lib/types'
 
 export interface HistoryQuery {
@@ -17,7 +17,7 @@ export interface HistoryQuery {
   page_size?: number
   task_id?: number
   domain?: string
-  status?: string
+  result?: 'OK' | 'FAIL'
 }
 
 export function listHistory(query: HistoryQuery = {}): Promise<PagedHistoryEntry> {
@@ -25,16 +25,15 @@ export function listHistory(query: HistoryQuery = {}): Promise<PagedHistoryEntry
 }
 
 /**
- * Recent public address changes, oldest first so the chart reads left to right.
- * Only real changes appear: the first address of a family has nothing to measure
- * its lifetime against yet.
+ * Recent public address periods, oldest first so the chart reads left to right.
+ * The address still current carries no duration yet.
  */
 /** The two timelines; the contract's family enum. */
 export type IPFamily = 'v4' | 'v6'
 
-export function listIPChanges(limit = 30, family?: IPFamily): Promise<IPChangePoint[]> {
+export function listIPChanges(limit = 30, family?: IPFamily): Promise<IPHistoryPoint[]> {
   const params: Query = { limit, ...(family ? { family } : {}) }
-  return request<IPChangePoint[]>({
+  return request<IPHistoryPoint[]>({
     method: 'get',
     url: '/stats/ip-changes',
     params,
@@ -48,11 +47,11 @@ export interface IPHistoryQuery {
 }
 
 /**
- * Every address change, newest first, baseline rows included - the table can
- * show the first address of a family even though the chart has no bar for it.
+ * Every address period, newest first, including the one still current - the
+ * table shows all of them even though the chart only plots finished ones.
  */
-export function listIPHistory(query: IPHistoryQuery = {}): Promise<PagedIPChange> {
-  return request<PagedIPChange>({ method: 'get', url: '/history/ip-changes', params: query })
+export function listIPHistory(query: IPHistoryQuery = {}): Promise<PagedIPHistory> {
+  return request<PagedIPHistory>({ method: 'get', url: '/history/ip-changes', params: query })
 }
 
 /**

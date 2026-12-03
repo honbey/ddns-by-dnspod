@@ -5,7 +5,6 @@ import { type NotifyChannel } from '@/lib/types'
 import { formatTime } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,61 +14,38 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { DataTableColumnHeader } from '@/components/data-table'
 import { RowSwitch } from '@/components/data-table/row-switch'
+import { selectColumn } from '@/components/data-table/select-column'
+import { StatusBadge } from '@/components/data-table/status-badge'
 import { CHANNEL_TYPES, channelTypeLabel, channelTarget } from './channel-types'
 
 export type ChannelRowActions = {
   onEdit: (channel: NotifyChannel) => void
   onTest: (channel: NotifyChannel) => void
-  /** Resolves when the change has landed, so the switch knows it can let go. */
   onToggle: (channel: NotifyChannel) => Promise<unknown>
   onDelete: (channel: NotifyChannel) => void
 }
 
-/** Where a change is announced, in the shape the other tables use. */
+/** Row actions for one notification channel. */
 export function useChannelsColumns(actions: ChannelRowActions): ColumnDef<NotifyChannel>[] {
   const { t } = useTranslation()
   return [
-    {
-      id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          checked={
-            table.getIsAllPageRowsSelected() ||
-            (table.getIsSomePageRowsSelected() && 'indeterminate')
-          }
-          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-          aria-label={t('common.selectAll')}
-          className='translate-y-[2px]'
-        />
-      ),
-      cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label={t('common.selectRow')}
-          className='translate-y-[2px]'
-        />
-      ),
-      enableSorting: false,
-      enableHiding: false,
-      meta: { className: 'w-8' },
-    },
+    selectColumn<NotifyChannel>(t),
     {
       id: 'name',
       accessorFn: (channel) => channel.name,
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('notifications.nameColumn')} />
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.name')} />,
+      cell: ({ row }) => (
+        <span className='block truncate font-medium' title={row.original.name}>
+          {row.original.name}
+        </span>
       ),
-      cell: ({ row }) => <span className='block truncate font-medium'>{row.original.name}</span>,
       enableHiding: false,
     },
     {
       id: 'type',
       accessorFn: (channel) => channel.type,
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('notifications.typeColumn')} />
-      ),
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.type')} />,
       cell: ({ row }) => {
         const kind = CHANNEL_TYPES.find((item) => item.id === row.original.type)
         const Icon = kind?.icon
@@ -88,16 +64,22 @@ export function useChannelsColumns(actions: ChannelRowActions): ColumnDef<Notify
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('notifications.serverColumn')} />
       ),
-      cell: ({ row }) => (
-        <span className='block truncate font-mono text-xs'>{channelTarget(row.original)}</span>
-      ),
+      cell: ({ row }) => {
+        // The column is deliberately narrow: a long server URL is clipped with
+        // an ellipsis, and the full address is available on hover.
+        const target = channelTarget(row.original)
+        return (
+          <span className='block max-w-64 truncate font-mono text-xs' title={target}>
+            {target}
+          </span>
+        )
+      },
+      meta: { className: 'w-72' },
     },
     {
       id: 'updated_at',
       accessorFn: (channel) => channel.updated_at,
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('notifications.updatedColumn')} />
-      ),
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.updated')} />,
       cell: ({ row }) => (
         <span className='text-muted-foreground whitespace-nowrap text-sm'>
           {formatTime(row.original.updated_at)}
@@ -105,15 +87,39 @@ export function useChannelsColumns(actions: ChannelRowActions): ColumnDef<Notify
       ),
     },
     {
+      id: 'last_test',
+      accessorFn: (channel) => channel.last_test_at ?? '',
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={t('notifications.lastTestColumn')} />
+      ),
+      cell: ({ row }) => {
+        const channel = row.original
+        if (!channel.last_test_at) {
+          return (
+            <span className='text-muted-foreground text-xs'>{t('notifications.neverTested')}</span>
+          )
+        }
+        return (
+          <span className='flex flex-col gap-1' title={channel.last_test_error || undefined}>
+            <StatusBadge status={channel.last_test_status} />
+            <span className='text-muted-foreground whitespace-nowrap text-xs'>
+              {formatTime(channel.last_test_at)}
+            </span>
+          </span>
+        )
+      },
+      meta: { className: 'w-32' },
+    },
+    {
       id: 'enabled',
       accessorFn: (channel) => (channel.enabled ? 'on' : 'off'),
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      header: () => <div className='text-sm font-medium'>{t('status.enabled')}</div>,
+      header: () => <div className='text-sm font-medium'>{t('ui.status')}</div>,
       cell: ({ row }) => (
         <RowSwitch
           checked={row.original.enabled}
           onToggle={() => actions.onToggle(row.original)}
-          label={`${row.original.enabled ? t('records.disable') : t('records.enable')} ${row.original.name}`}
+          label={`${row.original.enabled ? t('ui.disable') : t('ui.enable')} ${row.original.name}`}
         />
       ),
       enableSorting: false,

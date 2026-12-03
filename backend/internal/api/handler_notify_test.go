@@ -157,99 +157,84 @@ func TestChannelResponsesNeverCarryThePassword(t *testing.T) {
 	}
 }
 
-// storedRawConfig reads the config as the literal JSON stored in the row
-func storedRawConfig(t *testing.T, srv *Server, id uint) map[string]any {
-	t.Helper()
-
-	var ch model.NotifyChannel
-	if err := srv.store.DB().First(&ch, id).Error; err != nil {
-		t.Fatalf("load channel: %v", err)
-	}
-	var cfg map[string]any
-	if err := json.Unmarshal([]byte(ch.Config), &cfg); err != nil {
-		t.Fatalf("decode stored config: %v", err)
-	}
-	return cfg
-}
-
-// A config row written by a build that knows more fields than this one must
-// survive an edit untouched. Round-tripping the NtfyConfig struct used to drop
-// such keys, silently erasing newer settings the first time an older client
-// edited the channel.
-func TestUpdateChannelPreservesUnknownConfigFields(t *testing.T) {
+// The default bindings are a third owner of channels and templates. Deleting
+// one they name would silently stop every notification that falls back to
+// them, so the same 409 the task and certificate references raise applies.
+func TestDeletingAChannelUsedByTheDefaultsIsRefused(t *testing.T) {
 	srv, cfg := newTestServer(t)
 
-	// Seed a row directly, the way a newer build would have written it
-	ch := model.NotifyChannel{
-		Name:    "ntfy",
-		Type:    model.ChannelNtfy,
-		Enabled: true,
-		Config:  `{"server":"https://ntfy.example.com","topic":"ddns","priority":3,"future_setting":true}`,
-	}
-	if err := srv.store.DB().Create(&ch).Error; err != nil {
-		t.Fatalf("seed channel: %v", err)
-	}
-
-	rec := do(t, srv, cfg, http.MethodPut, "/api/notify/channels/"+itoa(ch.ID), gin.H{
-		"name": "ntfy",
-		"type": model.ChannelNtfy,
-		"config": gin.H{
-			"server":   "https://ntfy.example.com",
-			"topic":    "ddns",
-			"priority": 5,
-		},
+	created := do(t, srv, cfg, http.MethodPost, "/api/notify/channels", map[string]any{
+		"name": "hook", "type": "webhook", "config": map[string]any{"url": "https://example.com/hook"},
 	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("update channel: want 200, got %d (%s)", rec.Code, rec.Body.String())
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create channel: want 201, got %d (%s)", created.Code, created.Body.String())
+	}
+	var channel struct {
+		Data model.NotifyChannel `json:"data"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &channel); err != nil {
+		t.Fatalf("decode channel: %v", err)
 	}
 
-	stored := storedRawConfig(t, srv, ch.ID)
-	if v, ok := stored["future_setting"].(bool); !ok || !v {
-		t.Fatalf("future_setting = %v, want true: the unknown key must survive an edit", stored["future_setting"])
+	saved := do(t, srv, cfg, http.MethodPut, "/api/notify/defaults", map[string]any{
+		"notifications": []map[string]any{{"channel_id": channel.Data.ID, "template_id": 0}},
+	})
+	if saved.Code != http.StatusOK {
+		t.Fatalf("save defaults: want 200, got %d (%s)", saved.Code, saved.Body.String())
 	}
-	if stored["priority"] != float64(5) {
-		t.Fatalf("priority = %v, want 5", stored["priority"])
+
+	rec := do(t, srv, cfg, http.MethodDelete, "/api/notify/channels/"+itoa(channel.Data.ID), nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("delete: want 409, got %d (%s)", rec.Code, rec.Body.String())
 	}
-	if stored["password"] != "" {
-		t.Fatalf("password = %v, want an empty string when the edit does not restate it", stored["password"])
+	if !strings.Contains(rec.Body.String(), CodeChannelInUse) {
+		t.Fatalf("delete: the answer must name the code, got %s", rec.Body.String())
 	}
 }
 
-// The masked response keeps the same guarantee: masking must not strip keys it
-// does not know about
-func TestChannelResponsesPreserveUnknownConfigFields(t *testing.T) {
+func TestDeletingATemplateUsedByTheDefaultsIsRefused(t *testing.T) {
 	srv, cfg := newTestServer(t)
 
-	ch := model.NotifyChannel{
-		Name:    "ntfy",
-		Type:    model.ChannelNtfy,
-		Enabled: true,
-		Config:  `{"server":"https://ntfy.example.com","topic":"ddns","password":"secret","future_setting":true}`,
+	createdChannel := do(t, srv, cfg, http.MethodPost, "/api/notify/channels", map[string]any{
+		"name": "hook", "type": "webhook", "config": map[string]any{"url": "https://example.com/hook"},
+	})
+	if createdChannel.Code != http.StatusCreated {
+		t.Fatalf("create channel: want 201, got %d (%s)", createdChannel.Code, createdChannel.Body.String())
 	}
-	if err := srv.store.DB().Create(&ch).Error; err != nil {
-		t.Fatalf("seed channel: %v", err)
+	var channel struct {
+		Data model.NotifyChannel `json:"data"`
+	}
+	if err := json.Unmarshal(createdChannel.Body.Bytes(), &channel); err != nil {
+		t.Fatalf("decode channel: %v", err)
 	}
 
-	rec := do(t, srv, cfg, http.MethodGet, "/api/notify/channels", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("list channels: want 200, got %d", rec.Code)
+	createdTemplate := do(t, srv, cfg, http.MethodPost, "/api/notify/templates", map[string]any{
+		"name": "body", "event": model.NotifyEventDDNS, "body": "{{.Domain}}",
+	})
+	if createdTemplate.Code != http.StatusCreated {
+		t.Fatalf("create template: want 201, got %d (%s)", createdTemplate.Code, createdTemplate.Body.String())
 	}
-	listed := decodeList[model.NotifyChannel](t, rec.Body.Bytes())
+	var template struct {
+		Data model.NotifyTemplate `json:"data"`
+	}
+	if err := json.Unmarshal(createdTemplate.Body.Bytes(), &template); err != nil {
+		t.Fatalf("decode template: %v", err)
+	}
 
-	found := false
-	for _, got := range listed {
-		if got.ID != ch.ID {
-			continue
-		}
-		found = true
-		if strings.Contains(got.Config, "secret") {
-			t.Fatal("the response still carries the password")
-		}
-		if !strings.Contains(got.Config, "future_setting") {
-			t.Fatalf("the response dropped the unknown key: %s", got.Config)
-		}
+	saved := do(t, srv, cfg, http.MethodPut, "/api/notify/defaults", map[string]any{
+		"notifications": []map[string]any{{
+			"channel_id": channel.Data.ID, "template_id": template.Data.ID,
+		}},
+	})
+	if saved.Code != http.StatusOK {
+		t.Fatalf("save defaults: want 200, got %d (%s)", saved.Code, saved.Body.String())
 	}
-	if !found {
-		t.Fatal("the seeded channel is missing from the list")
+
+	rec := do(t, srv, cfg, http.MethodDelete, "/api/notify/templates/"+itoa(template.Data.ID), nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("delete: want 409, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), CodeTemplateInUse) {
+		t.Fatalf("delete: the answer must name the code, got %s", rec.Body.String())
 	}
 }

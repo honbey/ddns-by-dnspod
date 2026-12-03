@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart'
 import { formatDuration, formatTime } from '@/lib/format'
-import { type IPChangePoint } from '@/lib/types'
+import { useReducedMotion } from '@/lib/use-reduced-motion'
+import { type IPHistoryPoint } from '@/lib/types'
 
 // One colour, taken from the theme: the chart has nothing to encode beyond the
 // lifetime, so hue would only be decoration. The label is set at render - the
@@ -45,8 +46,16 @@ function shortAddress(address: string): string {
   return address
 }
 
+/**
+ * Seconds since the address took effect, for a row that is still current: its
+ * lifetime is not over, so the bar shows how long it has held so far.
+ */
+function elapsedSince(time: string): number {
+  return Math.max(0, Math.round((Date.now() - new Date(time).getTime()) / 1000))
+}
+
 type IPChangeChartProps = {
-  points: IPChangePoint[]
+  points: IPHistoryPoint[]
   /**
    * How many recent changes to plot. A crowd of addresses is unreadable at any
    * angle, so the page shows the newest few rather than everything ever.
@@ -62,18 +71,19 @@ type IPChangeChartProps = {
  */
 export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
   const { t } = useTranslation()
+  const reduced = useReducedMotion()
   const chartConfig = {
-    lifetime: { label: t('dashboard.lifetime'), color: chartColor },
+    lifetime: { label: t('ui.lifetime'), color: chartColor },
   } satisfies ChartConfig
   const recent = useMemo(() => points.slice(-max), [points, max])
 
   const data = recent.map((point) => ({
-    label: shortAddress(point.new_ip),
-    address: point.new_ip,
-    lifetime: point.duration_sec ?? 0,
+    label: shortAddress(point.ip),
+    address: point.ip,
+    lifetime: point.duration_sec ?? elapsedSince(point.time),
     since: point.time,
-    from: point.old_ip,
     family: point.family,
+    ongoing: point.duration_sec == null,
   }))
 
   const ticks = niceTicks(Math.max(...data.map((point) => point.lifetime), 0))
@@ -81,7 +91,7 @@ export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
   if (data.length === 0) {
     return (
       <p className='text-muted-foreground flex h-64 items-center justify-center text-sm'>
-        {t('dashboard.addressHistoryEmpty')}
+        {t('history.ipEmpty')}
       </p>
     )
   }
@@ -125,7 +135,14 @@ export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
           content={({ active, payload }) => {
             if (!active || !payload?.length) return null
             const point = payload[0]?.payload as
-              { address: string; since: string; family: string; lifetime: number } | undefined
+              | {
+                  address: string
+                  since: string
+                  family: string
+                  lifetime: number
+                  ongoing: boolean
+                }
+              | undefined
             if (!point) return null
             return (
               <div className='bg-popover text-popover-foreground rounded-md border px-3 py-2 text-xs shadow-md'>
@@ -134,12 +151,27 @@ export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
                   {point.address} (IPv{point.family === 'v6' ? '6' : '4'})
                 </p>
                 <p className='text-muted-foreground'>since {formatTime(point.since)}</p>
-                <p className='mt-1 font-medium'>{formatDuration(point.lifetime)}</p>
+                <p className='mt-1 font-medium'>
+                  {formatDuration(point.lifetime)}
+                  {point.ongoing && (
+                    <span className='text-muted-foreground font-normal'>
+                      {' '}
+                      ({t('history.ongoing')})
+                    </span>
+                  )}
+                </p>
               </div>
             )
           }}
         />
-        <Bar dataKey='lifetime' fill='var(--color-lifetime)' radius={4} maxBarSize={40} />
+        <Bar
+          dataKey='lifetime'
+          fill='var(--color-lifetime)'
+          radius={4}
+          maxBarSize={40}
+          isAnimationActive={!reduced}
+          animationDuration={280}
+        />
       </BarChart>
     </ChartContainer>
   )

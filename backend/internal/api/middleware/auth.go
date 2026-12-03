@@ -67,7 +67,7 @@ func Bearer(v TokenVerifier) gin.HandlerFunc {
 			if cache, ok := v.(interface{ KnownOpaque(string) bool }); ok {
 				known = cache.KnownOpaque(raw)
 			}
-			if !known && !allowOpaqueAttempt(source) {
+			if !known && !allowBudgetedAttempt(source) {
 				writeTooManyAttempts(c)
 				return
 			}

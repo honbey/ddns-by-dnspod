@@ -10,8 +10,6 @@ import (
 	"ddns-by-dnspod/internal/metrics"
 )
 
-// RegisterRoutes registers all routes.
-//
 // Note: batch deletion uses /records/batch-delete instead of DELETE /records/batch,
 // which would be ambiguous with the :id parameter of DELETE /records/:id.
 func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
@@ -64,6 +62,16 @@ func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
 		// System
 		api.GET("/ip", s.currentIP)
 
+		// IP address pool: the sources detection walks, editable without a
+		// restart.
+		api.GET("/settings/ip-pool", s.listIPSources)
+		api.POST("/settings/ip-pool", s.createIPSource)
+		// Static segment, so it is matched before :id regardless of order.
+		api.POST("/settings/ip-pool/reorder", s.reorderIPSources)
+		api.PUT("/settings/ip-pool/:id", s.updateIPSource)
+		api.DELETE("/settings/ip-pool/:id", s.deleteIPSource)
+		api.POST("/settings/ip-pool/:id/test", s.testIPSource)
+
 		// Tencent Cloud accounts
 		api.GET("/accounts", s.listAccounts)
 		api.POST("/accounts", s.createAccount)
@@ -80,6 +88,10 @@ func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
 		api.POST("/domains/:domain/records/batch-delete", s.batchDeleteRecords)
 		api.GET("/domains/:domain/lines", s.listRecordLines)
 		api.GET("/domains/:domain/groups", s.listRecordGroups)
+		api.POST("/domains/:domain/groups", s.createRecordGroup)
+		api.PUT("/domains/:domain/groups/:id", s.renameRecordGroup)
+		api.DELETE("/domains/:domain/groups/:id", s.deleteRecordGroup)
+		api.PATCH("/domains/:domain/records/group", s.moveRecordsToGroup)
 		api.PUT("/domains/:domain/records/:id", s.updateRecord)
 		api.DELETE("/domains/:domain/records/:id", s.deleteRecord)
 		api.PATCH("/domains/:domain/records/:id/status", s.setRecordStatus)
@@ -87,7 +99,6 @@ func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
 		// DDNS tasks
 		api.GET("/ddns/tasks", s.listTasks)
 		api.POST("/ddns/tasks", s.createTask)
-		api.POST("/ddns/tasks/batch", s.batchCreateTasks)
 		api.GET("/ddns/tasks/:id", s.getTask)
 		api.PUT("/ddns/tasks/:id", s.updateTask)
 		api.DELETE("/ddns/tasks/:id", s.deleteTask)
@@ -102,12 +113,23 @@ func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {
 		api.POST("/history/ip-changes/import", s.importIPHistory)
 		api.GET("/stats/ip-changes", s.ipChangeStats)
 
-		// Notification channels
+		// Notification channels and the message bodies they can send
 		api.GET("/notify/channels", s.listChannels)
 		api.POST("/notify/channels", s.createChannel)
 		api.PUT("/notify/channels/:id", s.updateChannel)
 		api.DELETE("/notify/channels/:id", s.deleteChannel)
 		api.POST("/notify/channels/:id/test", s.testChannel)
+
+		// The bindings an owner without its own list announces through, and
+		// the attempt history that answers "did it actually reach me".
+		api.GET("/notify/defaults", s.listNotifyDefaults)
+		api.PUT("/notify/defaults", s.saveNotifyDefaults)
+		api.GET("/notify/log", s.listNotificationLog)
+
+		api.GET("/notify/templates", s.listTemplates)
+		api.POST("/notify/templates", s.createTemplate)
+		api.PUT("/notify/templates/:id", s.updateTemplate)
+		api.DELETE("/notify/templates/:id", s.deleteTemplate)
 
 		// Certificates: an ACME order per certificate, with the files landing in
 		// a directory other TLS applications read.

@@ -9,12 +9,12 @@ import { listRecordLines, type RecordInput } from '@/features/records/api'
 import { currentIP } from '@/features/system/api'
 import { RECORD_TYPES, TTL_OPTIONS } from '@/lib/cron'
 import { MAX_BATCH_ITEMS } from '@/lib/limits'
-import { type DnsRecord } from '@/lib/types'
+import { type DnsRecord, type Group } from '@/lib/types'
+import { FieldHelp, HelpTip } from '@/components/field-help'
 import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -72,6 +72,8 @@ const formSchema = z.object({
   weight: z.number().int().min(0),
   status: z.enum(['ENABLE', 'DISABLE']),
   remark: z.string(),
+  /** 0 is no group chosen; the field only exists while creating. */
+  group_id: z.number().int().min(0),
 })
 
 type FormValues = z.infer<typeof formSchema>
@@ -86,6 +88,7 @@ const EMPTY: FormValues = {
   weight: 0,
   status: 'ENABLE',
   remark: '',
+  group_id: 0,
 }
 
 function valuesFor(record: DnsRecord | null): FormValues {
@@ -108,6 +111,9 @@ function valuesFor(record: DnsRecord | null): FormValues {
     weight: record.weight || 0,
     status: record.status === 'DISABLE' ? 'DISABLE' : 'ENABLE',
     remark: record.remark,
+    // The listing cannot report a record's group, so an edit has none to show.
+    // Moving an existing record uses the bulk group action, not this form.
+    group_id: 0,
   }
 }
 
@@ -115,6 +121,8 @@ type RecordDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   domain: string
+  /** The domain's record groups, offered when a record is created. */
+  groups: Group[]
   /** Which account holds the domain: its lines are read per account too. */
   accountId?: number
   /** The record being edited, or null when a new one is being added. */
@@ -133,6 +141,7 @@ export function RecordDialog({
   open,
   onOpenChange,
   domain,
+  groups,
   accountId,
   record,
   saving,
@@ -192,14 +201,15 @@ export function RecordDialog({
       weight: values.weight,
       status: values.status,
       remark: values.remark,
+      ...(record ? {} : { group_id: values.group_id }),
     })
   }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className='w-full gap-0 p-0 sm:max-w-lg'>
-        <SheetHeader className='border-b pe-10'>
-          <SheetTitle>{record ? t('records.editTitle') : t('records.addTitle')}</SheetTitle>
+      <SheetContent className='w-full gap-0 p-0 sm:max-w-xl'>
+        <SheetHeader className='pe-10'>
+          <SheetTitle>{record ? t('records.editTitle') : t('records.addRecord')}</SheetTitle>
           <SheetDescription>{t('records.dialogHint')}</SheetDescription>
         </SheetHeader>
 
@@ -212,11 +222,15 @@ export function RecordDialog({
                   name='sub_domain'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('records.hostLabel')}</FormLabel>
+                      <div className='flex items-center gap-1.5'>
+                        <FormLabel>{t('records.hostLabel')}</FormLabel>
+                        <FieldHelp field={t('records.hostLabel')}>
+                          {t('records.hostHint')}
+                        </FieldHelp>
+                      </div>
                       <FormControl>
-                        <Input placeholder={t('records.hostPlaceholder')} {...field} />
+                        <Input autoFocus placeholder={t('records.hostPlaceholder')} {...field} />
                       </FormControl>
-                      <FormDescription>{t('records.hostHint')}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -259,16 +273,11 @@ export function RecordDialog({
                             name={field.name}
                             value={field.value}
                             readOnly
-                            aria-label={t('records.typeAria')}
+                            aria-label={t('records.typeLabel')}
                             className='bg-muted text-muted-foreground font-mono'
                           />
                         </FormControl>
                       )}
-                      <FormDescription>
-                        {typeWritable
-                          ? t('records.typeHint')
-                          : `${type} records are saved with their own type; the rest of the record is still yours to change.`}
-                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -280,25 +289,21 @@ export function RecordDialog({
                 name='value'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('records.valueLabel')}</FormLabel>
+                    <FormLabel>{t('records.valueColumn')}</FormLabel>
                     <FormControl>
                       <Input {...field} className='font-mono' />
                     </FormControl>
-                    <FormDescription>
-                      {addressType && detected.data?.available ? (
+                    {addressType && detected.data?.available ? (
+                      <div>
                         <button
                           type='button'
-                          className='underline underline-offset-4'
+                          className='text-muted-foreground text-sm underline underline-offset-4'
                           onClick={() => field.onChange(detected.data?.ip)}
                         >
-                          Use this host&apos;s address ({detected.data.ip})
+                          {t('records.useHostAddress', { ip: detected.data.ip })}
                         </button>
-                      ) : addressType ? (
-                        t('records.valueHintAddress')
-                      ) : (
-                        t('records.valueHintText')
-                      )}
-                    </FormDescription>
+                      </div>
+                    ) : null}
                     <FormMessage />
                   </FormItem>
                 )}
@@ -311,7 +316,12 @@ export function RecordDialog({
                   name='mx'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('records.priorityLabel')}</FormLabel>
+                      <div className='flex items-center gap-1.5'>
+                        <FormLabel>{t('ui.priority')}</FormLabel>
+                        <FieldHelp field={t('ui.priority')}>
+                          {t('records.priorityHint', { type })}
+                        </FieldHelp>
+                      </div>
                       <FormControl>
                         <Input
                           type='number'
@@ -320,7 +330,6 @@ export function RecordDialog({
                           onChange={(event) => field.onChange(Number(event.target.value) || 0)}
                         />
                       </FormControl>
-                      <FormDescription>{t('records.priorityHint', { type })}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -333,17 +342,19 @@ export function RecordDialog({
                   name='line'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('records.lineLabel')}</FormLabel>
+                      <div className='flex items-center gap-1.5'>
+                        <FormLabel>{t('ui.line')}</FormLabel>
+                        {lines.data?.length ? (
+                          <FieldHelp field={t('ui.line')}>
+                            {t('ui.availableLines', {
+                              lines: lines.data.map((line) => line.name).join(', '),
+                            })}
+                          </FieldHelp>
+                        ) : null}
+                      </div>
                       <FormControl>
                         <Input placeholder={t('tasks.linePlaceholder')} {...field} />
                       </FormControl>
-                      <FormDescription>
-                        {lines.data?.length
-                          ? `one of ${(lines.data ?? []).map((line) => line.name).join(', ')}`
-                          : record
-                            ? t('records.lineHintEdit')
-                            : t('records.lineHintCreate')}
-                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -353,7 +364,7 @@ export function RecordDialog({
                   name='ttl'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('records.ttlColumn')}</FormLabel>
+                      <FormLabel>{t('ui.ttl')}</FormLabel>
                       <Select
                         name={field.name}
                         value={String(field.value)}
@@ -367,12 +378,11 @@ export function RecordDialog({
                         <SelectContent>
                           {TTL_OPTIONS.map((option) => (
                             <SelectItem key={option.value} value={String(option.value)}>
-                              {option.label}
+                              {t(option.key)}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
-                      <FormDescription>{t('records.ttlHint')}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -382,7 +392,12 @@ export function RecordDialog({
                   name='weight'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('records.weightLabel')}</FormLabel>
+                      <div className='flex items-center gap-1.5'>
+                        <FormLabel>{t('records.weightLabel')}</FormLabel>
+                        <FieldHelp field={t('records.weightLabel')}>
+                          {t('records.weightHint')}
+                        </FieldHelp>
+                      </div>
                       <FormControl>
                         <Input
                           type='number'
@@ -391,7 +406,6 @@ export function RecordDialog({
                           onChange={(event) => field.onChange(Number(event.target.value) || 0)}
                         />
                       </FormControl>
-                      <FormDescription>{t('records.weightHint')}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -407,11 +421,49 @@ export function RecordDialog({
                     <FormControl>
                       <Input placeholder={t('notifications.optionalPlaceholder')} {...field} />
                     </FormControl>
-                    <FormDescription>{t('records.remarkHint')}</FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
+
+              {/* Only while creating: edits use the bulk group action instead,
+                  because the provider's modify call has no group field. */}
+              {record ? null : (
+                <FormField
+                  control={form.control}
+                  name='group_id'
+                  render={({ field }) => (
+                    <FormItem>
+                      <div className='flex items-center gap-1.5'>
+                        <FormLabel>{t('records.groupLabel')}</FormLabel>
+                        <FieldHelp field={t('records.groupLabel')}>
+                          {t('records.groupHint')}
+                        </FieldHelp>
+                      </div>
+                      <Select
+                        name={field.name}
+                        value={String(field.value)}
+                        onValueChange={(value) => field.onChange(Number(value))}
+                      >
+                        <FormControl>
+                          <SelectTrigger className='w-full'>
+                            <SelectValue />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value='0'>{t('records.groupDefault')}</SelectItem>
+                          {groups.map((group) => (
+                            <SelectItem key={group.id} value={String(group.id)}>
+                              {group.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
 
               <FormField
                 control={form.control}
@@ -419,11 +471,11 @@ export function RecordDialog({
                 render={({ field }) => (
                   <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
                     <div className='space-y-0.5'>
-                      <FormLabel>{t('records.enabledLabel')}</FormLabel>
-                      <FormDescription>{t('records.enabledHint')}</FormDescription>
+                      <FormLabel>{t('status.enabled')}</FormLabel>
                     </div>
                     <FormControl>
                       <Switch
+                        name={field.name}
                         checked={field.value === 'ENABLE'}
                         onCheckedChange={(checked) =>
                           field.onChange(checked ? 'ENABLE' : 'DISABLE')
@@ -447,7 +499,7 @@ export function RecordDialog({
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {record ? t('common.saveChanges') : t('records.addTitle')}
+                {record ? t('common.save') : t('records.addRecord')}
               </Button>
             </SheetFooter>
           </form>
@@ -502,15 +554,17 @@ export function BatchDialog({ open, onOpenChange, saving, onSubmit }: BatchDialo
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className='w-full gap-0 p-0 sm:max-w-lg'>
-        <SheetHeader className='border-b pe-10'>
-          <SheetTitle>{t('records.batchTitle')}</SheetTitle>
+      <SheetContent className='w-full gap-0 p-0 sm:max-w-xl'>
+        <SheetHeader className='pe-10'>
+          <SheetTitle>{t('records.addToDdns')}</SheetTitle>
           <SheetDescription>
-            One host per line, each pointed at {detected.data?.ip || 'this host'}.
+            {detected.data?.ip
+              ? t('records.batchHint', { ip: detected.data.ip })
+              : t('records.batchHintPending')}
           </SheetDescription>
         </SheetHeader>
 
-        <div className='flex-1 space-y-6 overflow-y-auto p-4'>
+        <div className='min-h-0 flex-1 space-y-6 overflow-y-auto p-4'>
           <div className='space-y-2'>
             <label htmlFor='batch-hosts' className='text-sm font-medium'>
               {t('records.hostsLabel')}
@@ -524,17 +578,20 @@ export function BatchDialog({ open, onOpenChange, saving, onSubmit }: BatchDialo
             />
             <p className='text-muted-foreground text-xs'>
               {dropped > 0
-                ? `Only the first ${MAX_BATCH_ITEMS} of ${pasted.length} will be created.`
+                ? t('records.batchDropped', { max: MAX_BATCH_ITEMS, total: pasted.length })
                 : names.length
-                  ? `${names.length} record${names.length === 1 ? '' : 's'} to create`
-                  : 'Nothing yet.'}
+                  ? t('records.batchCount', { count: names.length })
+                  : t('records.batchEmpty')}
             </p>
           </div>
 
           <div className='space-y-2'>
-            <label htmlFor='batch-type' className='text-sm font-medium'>
-              {t('records.typeLabel')}
-            </label>
+            <div className='flex items-center gap-1.5'>
+              <label htmlFor='batch-type' className='text-sm font-medium'>
+                {t('records.typeLabel')}
+              </label>
+              <HelpTip field={t('records.typeLabel')}>{t('records.typeHint')}</HelpTip>
+            </div>
             <Select
               value={recordType}
               onValueChange={(value) => setRecordType(value as 'A' | 'AAAA')}
@@ -550,7 +607,6 @@ export function BatchDialog({ open, onOpenChange, saving, onSubmit }: BatchDialo
                 ))}
               </SelectContent>
             </Select>
-            <p className='text-muted-foreground text-xs'>{t('records.typeHint')}</p>
           </div>
         </div>
 
@@ -583,7 +639,7 @@ export function BatchDialog({ open, onOpenChange, saving, onSubmit }: BatchDialo
             }
           >
             {saving && <Loader2 className='animate-spin' />}
-            Create {names.length || ''}
+            {t('records.addToDdns')}
           </Button>
         </SheetFooter>
       </SheetContent>

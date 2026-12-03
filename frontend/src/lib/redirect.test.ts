@@ -4,9 +4,7 @@ import { returnPathOf, safeReturnPath } from './redirect'
 describe('safeReturnPath', () => {
   it('keeps a path on this origin', () => {
     expect(safeReturnPath('/tasks')).toBe('/tasks')
-    expect(safeReturnPath('/settings/appearance?tab=layout')).toBe(
-      '/settings/appearance?tab=layout'
-    )
+    expect(safeReturnPath('/me/appearance?tab=layout')).toBe('/me/appearance?tab=layout')
   })
 
   it('refuses anything that leaves the origin', () => {
@@ -47,7 +45,7 @@ describe('safeReturnPath', () => {
 describe('returnPathOf', () => {
   it('keeps a path that is not the sign-in page', () => {
     expect(returnPathOf('/accounts')).toBe('/accounts')
-    expect(returnPathOf('/history?page=2&status=FAIL')).toBe('/history?page=2&status=FAIL')
+    expect(returnPathOf('/history?page=2&result=FAIL')).toBe('/history?page=2&result=FAIL')
   })
 
   it('unwraps sign-in redirects, however deep', () => {

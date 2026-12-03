@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -66,8 +68,8 @@ func TestCreateCertificate(t *testing.T) {
 	if view.NotAfter != nil || view.LastStatus != "" {
 		t.Fatalf("a new certificate should be unissued, got %+v", view)
 	}
-	if !view.AutoRenew || !view.NotifyOnIssue {
-		t.Fatalf("renewal and notification should default on, got %+v", view)
+	if view.RenewCron != cfg.ACME.DefaultRenewCron() || !view.NotifyOnIssue {
+		t.Fatalf("renewal should default to the deployment schedule and notify on, got %+v", view)
 	}
 	if want := filepath.Join(cfg.ACME.OutputDir, "site"); view.OutputPath != want {
 		t.Fatalf("output path = %q, want %q", view.OutputPath, want)
@@ -176,14 +178,14 @@ func TestUpdateCertificate(t *testing.T) {
 		"domains":    []string{"example.org"},
 		"key_type":   "rsa2048",
 		"output_dir": filepath.Join("shared", "tls"),
-		"auto_renew": false,
+		"renew_cron": "",
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
 	}
 
 	view := decodeCertificate(t, rec)
-	if view.Name != "renamed" || view.AutoRenew {
+	if view.Name != "renamed" || view.RenewCron != "" {
 		t.Fatalf("update did not land: %+v", view)
 	}
 	if view.KeyType != "rsa2048" || len(view.Domains) != 1 || view.Domains[0] != "example.org" {
@@ -208,14 +210,42 @@ func TestUpdateCertificate(t *testing.T) {
 	// A field that is not sent is left alone, which is what an edit of one
 	// setting from a form that carries the others needs.
 	rec = do(t, srv, cfg, http.MethodPut, "/api/certificates/"+itoa(created.ID), map[string]interface{}{
-		"auto_renew": true,
+		"renew_cron":        "0 1 * * *",
+		"renew_before_days": 14,
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d (%s)", rec.Code, rec.Body.String())
 	}
 	view = decodeCertificate(t, rec)
-	if !view.AutoRenew || view.KeyType != "rsa2048" || len(view.Domains) != 1 {
+	if view.RenewCron != "0 1 * * *" || view.RenewBeforeDays != 14 {
+		t.Fatalf("the schedule did not land: %+v", view)
+	}
+	if view.KeyType != "rsa2048" || len(view.Domains) != 1 {
 		t.Fatalf("an untouched field changed: %+v", view)
+	}
+
+	// The switch this replaced is refused rather than ignored: a caller still
+	// sending it expects an on/off, not a schedule it never asked for.
+	rec = do(t, srv, cfg, http.MethodPut, "/api/certificates/"+itoa(created.ID), map[string]interface{}{
+		"auto_renew": false,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("want 400 for the removed auto_renew, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// What the scheduler cannot parse is refused rather than stored: a row that
+	// fires never is indistinguishable from one nobody asked to renew.
+	rec = do(t, srv, cfg, http.MethodPut, "/api/certificates/"+itoa(created.ID), map[string]interface{}{
+		"renew_cron": "every other tuesday",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("want 400 for an unparseable schedule, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	rec = do(t, srv, cfg, http.MethodPut, "/api/certificates/"+itoa(created.ID), map[string]interface{}{
+		"renew_before_days": 61,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("want 400 for a window past 60 days, got %d (%s)", rec.Code, rec.Body.String())
 	}
 }
 
@@ -347,8 +377,14 @@ func TestIssueCertificateStartsARun(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("want 202, got %d (%s)", rec.Code, rec.Body.String())
 	}
-	if status := decodeCertificate(t, rec).LastStatus; status != model.CertStatusRUNNING {
-		t.Fatalf("status = %q, want %q", status, model.CertStatusRUNNING)
+	view := decodeCertificate(t, rec)
+	if view.LastStatus != model.CertStatusRUNNING {
+		t.Fatalf("status = %q, want %q", view.LastStatus, model.CertStatusRUNNING)
+	}
+	// Filled rather than null: the schema requires the list, and a client that
+	// maps over it should not have to check.
+	if view.Notifications == nil {
+		t.Fatal("the 202 answer left notifications null")
 	}
 }
 
@@ -442,5 +478,225 @@ func TestCertificateDirectoryConflicts(t *testing.T) {
 		map[string]interface{}{"name": "taken-dir"})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("renaming into a taken directory: want 409, got %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// What the form and the scheduler can both live with: five fields, or a
+// calendar descriptor that parses into five fields. @every is neither.
+func TestNormaliseRenewCron(t *testing.T) {
+	fallback := "0 3 1 * *"
+	str := func(v string) *string { return &v }
+
+	cases := []struct {
+		name string
+		in   *string
+		want string
+		ok   bool
+	}{
+		{"nothing sent keeps the deployment default", nil, fallback, true},
+		{"an empty expression means manual", str(""), "", true},
+		{"five fields", str("0 3 1 * *"), "0 3 1 * *", true},
+		{"a calendar descriptor", str("@daily"), "@daily", true},
+		{"an interval has no minute to match", str("@every 2h"), "", false},
+		{"nor does a short one", str("@every 30s"), "", false},
+		{"plain text", str("every other tuesday"), "", false},
+	}
+
+	for _, c := range cases {
+		got, err := normaliseRenewCron(c.in, fallback)
+		if c.ok && err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if !c.ok {
+			if err == nil {
+				t.Errorf("%s: want an error, got %q", c.name, got)
+			}
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A certificate can only be challenged for a domain the account owns.
+func TestCoveredByAccount(t *testing.T) {
+	owned := []string{"example.com", "example.net", "example.com.cn", "xn--fsqu00a.example"}
+
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"example.com", true},
+		{"EXAMPLE.COM", true},
+		{"example.com.", true},
+		{"www.example.com", true},
+		{"a.b.example.com", true},
+		{"*.example.com", true},
+		{"*.a.example.com", true},
+		{"example.net", true},
+		// A multi-label public suffix needs no list of its own: what matters is
+		// the zone the account holds, and example.com.cn is that zone.
+		{"example.com.cn", true},
+		{"www.example.com.cn", true},
+		{"a.b.example.com.cn", true},
+		{"*.example.com.cn", true},
+		// An internationalised name is compared in its ASCII spelling, which is
+		// the one DNSPod's domain list carries.
+		{"例子.example", true},
+		{"xn--fsqu00a.example", true},
+		{"www.例子.example", true},
+		{"*.例子.example", true},
+		{"另一个.example", false},
+		// The registrable-looking name is not owned, and neither is the TLD.
+		{"example.cn", false},
+		{"com.cn", false},
+		{"example.com.cn.evil.test", false},
+		{"example.org", false},
+		{"www.example.org", false},
+		// A suffix that is not at a label boundary is another domain entirely.
+		{"notexample.com", false},
+		{"example.com.evil.test", false},
+		{"*.example.org", false},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := coveredByAccount(c.name, owned); got != c.want {
+				t.Errorf("coveredByAccount(%q) = %v, want %v", c.name, got, c.want)
+			}
+		})
+	}
+}
+
+// The stored name is the ASCII form, because that is what the CA orders and the
+// challenge is published under.
+func TestNormaliseCertificateNamesIDN(t *testing.T) {
+	got, err := normaliseCertificateNames([]string{"例子.example", "*.例子.example"})
+	if err != nil {
+		t.Fatalf("normaliseCertificateNames: %v", err)
+	}
+	want := []string{"xn--fsqu00a.example", "*.xn--fsqu00a.example"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	// The two spellings are the same name, so the duplicate is dropped.
+	again, err := normaliseCertificateNames([]string{"例子.example", "xn--fsqu00a.example"})
+	if err != nil {
+		t.Fatalf("normaliseCertificateNames: %v", err)
+	}
+	if len(again) != 1 {
+		t.Fatalf("the same name in two spellings should collapse, got %v", again)
+	}
+}
+
+// A provider that cannot answer must not block a local write: the row is
+// stored, and issuance reports the same problem with a better message.
+func TestCreateCertificateToleratesAnUnreadableDomainList(t *testing.T) {
+	srv, cfg := newTestServer(t)
+	account := newTestAccount(t, srv)
+	srv.domains = stubDomains(func(context.Context, uint) ([]string, error) {
+		return nil, errors.New("dnspod is down")
+	})
+
+	rec := do(t, srv, cfg, http.MethodPost, "/api/certificates", certificatePayload(account.ID))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("want 201 when the domain list cannot be read, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	view := decodeCertificate(t, rec)
+
+	var stored model.Certificate
+	if err := srv.store.DB().First(&stored, view.ID).Error; err != nil {
+		t.Fatalf("the certificate was not stored: %v", err)
+	}
+}
+
+// A name outside the account's domains is refused before the row exists.
+func TestCreateCertificateRejectsAForeignName(t *testing.T) {
+	srv, cfg := newTestServer(t)
+	account := newTestAccount(t, srv)
+	srv.domains = stubDomains(func(context.Context, uint) ([]string, error) {
+		return []string{"example.com"}, nil
+	})
+
+	// A subdomain and a wildcard over the owned domain are both fine.
+	for i, name := range []string{"www.example.com", "*.example.com", "a.b.example.com"} {
+		payload := certificatePayload(account.ID)
+		payload["name"] = fmt.Sprintf("site-%d", i)
+		payload["domains"] = []string{name}
+		if rec := do(t, srv, cfg, http.MethodPost, "/api/certificates", payload); rec.Code != http.StatusCreated {
+			t.Fatalf("%s should be accepted, got %d (%s)", name, rec.Code, rec.Body.String())
+		}
+	}
+
+	payload := certificatePayload(account.ID)
+	payload["name"] = "elsewhere"
+	payload["domains"] = []string{"example.org"}
+	rec := do(t, srv, cfg, http.MethodPost, "/api/certificates", payload)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("want 400 for a domain the account does not own, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "example.org") {
+		t.Fatalf("the answer should name the domain: %s", rec.Body.String())
+	}
+}
+
+// Changing only the account must re-check the names the row already carries:
+// otherwise the certificate ends up on an account that cannot challenge for it,
+// which is the state the name check exists to prevent.
+func TestUpdateCertificateChecksNamesAgainstANewAccount(t *testing.T) {
+	srv, cfg := newTestServer(t)
+	first := newTestAccount(t, srv)
+	// A second account with its own name: the helper always inserts "acc".
+	second := model.Account{Name: "second", SecretID: first.SecretID, SecretKey: first.SecretKey, KeyHint: "test"}
+	if err := srv.store.DB().Create(&second).Error; err != nil {
+		t.Fatalf("create the second account: %v", err)
+	}
+	srv.domains = stubDomains(func(_ context.Context, accountID uint) ([]string, error) {
+		if accountID == second.ID {
+			return []string{"other.example"}, nil
+		}
+		return []string{"example.com"}, nil
+	})
+
+	created := decodeCertificate(t, do(t, srv, cfg, http.MethodPost, "/api/certificates", certificatePayload(first.ID)))
+
+	rec := do(t, srv, cfg, http.MethodPut, "/api/certificates/"+itoa(created.ID),
+		map[string]interface{}{"account_id": second.ID})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("want 400 when the new account does not own the names, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// The same account still works, and so does a target that owns the names.
+	rec = do(t, srv, cfg, http.MethodPut, "/api/certificates/"+itoa(created.ID),
+		map[string]interface{}{"account_id": first.ID})
+	if rec.Code == http.StatusBadRequest {
+		t.Fatalf("an account that owns the names was refused: %s", rec.Body.String())
+	}
+}
+
+// The name check runs once per name on every certificate write, and both sides
+// go through IDNA: this is where that cost shows. Run with
+//
+//	go test ./internal/api/ -bench CoveredByAccount -benchmem
+func BenchmarkCoveredByAccount(b *testing.B) {
+	domains := make([]string, 0, 200)
+	for i := 0; i < 200; i++ {
+		domains = append(domains, fmt.Sprintf("zone%d.example.com", i))
+	}
+	names := []string{
+		"a.b.zone150.example.com",
+		"www.zone42.example.com",
+		"*.zone199.example.com",
+		"例子.example.com",
+	}
+
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		for _, name := range names {
+			coveredByAccount(name, domains)
+		}
 	}
 }

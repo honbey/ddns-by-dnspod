@@ -23,7 +23,7 @@ import (
 // matches the contract's PageSize parameter.
 const historyPageSize = 20
 
-// listHistory returns the change history, filterable by task, domain and status, with pagination
+// listHistory returns the change history, filterable by task, domain and result, with pagination
 func (s *Server) listHistory(c *gin.Context) {
 	params := parsePageParamsWith(c, historyPageSize)
 
@@ -41,8 +41,8 @@ func (s *Server) listHistory(c *gin.Context) {
 	if v := c.Query("domain"); v != "" {
 		q = q.Where("domain = ?", v)
 	}
-	if v := c.Query("status"); v != "" {
-		q = q.Where("status = ?", v)
+	if v := c.Query("result"); v != "" {
+		q = q.Where("result = ?", v)
 	}
 
 	var total int64
@@ -64,12 +64,11 @@ func (s *Server) listHistory(c *gin.Context) {
 	paged(c, items, total, params)
 }
 
-// ipChangeStats returns recent public IP changes of this host, for charting.
+// ipChangeStats returns recent public IP periods of this host, for charting.
 //
-// Only real changes are returned: the first row of a family has no previous
-// address to compare against, so it carries no duration and would plot a
-// misleading zero-height bar. It still has to be stored, because it is the
-// baseline the next change measures its lifetime against.
+// Every row is a real period of one address, and the chart reads them
+// chronological; the one still in place carries no duration yet, which plots
+// as the bar still open.
 func (s *Server) ipChangeStats(c *gin.Context) {
 	limit := atoiDefault(c.Query("limit"), 50)
 	if limit > 200 {
@@ -82,12 +81,12 @@ func (s *Server) ipChangeStats(c *gin.Context) {
 		return
 	}
 
-	q := s.store.DB().Where("old_ip <> ''")
+	q := s.store.DB()
 	if family != "" {
 		q = q.Where("family = ?", family)
 	}
 
-	var items []model.PublicIPChange
+	var items []model.PublicIPHistory
 	// By instant: an import rebuilds a family in timeline order, so id order
 	// agrees with it today, but the chart should not depend on that.
 	err := q.Order("created_at DESC, id DESC").
@@ -105,8 +104,7 @@ func (s *Server) ipChangeStats(c *gin.Context) {
 		points = append(points, gin.H{
 			"time":         it.CreatedAt,
 			"family":       it.Family,
-			"old_ip":       it.OldIP,
-			"new_ip":       it.NewIP,
+			"ip":           it.IP,
 			"duration_sec": it.DurationSec,
 		})
 	}
@@ -116,7 +114,8 @@ func (s *Server) ipChangeStats(c *gin.Context) {
 
 // listIPHistory is the paged, newest-first version of the address timeline.
 // The chart endpoint returns a short window in chronological order; this one
-// carries every row, including the baseline, because a table is read top down.
+// carries every row, including the address still in place, because a table is
+// read top down.
 func (s *Server) listIPHistory(c *gin.Context) {
 	params := parsePageParamsWith(c, historyPageSize)
 	family, valid := familyQuery(c)
@@ -125,7 +124,7 @@ func (s *Server) listIPHistory(c *gin.Context) {
 		return
 	}
 
-	q := s.store.DB().Model(&model.PublicIPChange{})
+	q := s.store.DB().Model(&model.PublicIPHistory{})
 	if family != "" {
 		q = q.Where("family = ?", family)
 	}
@@ -136,7 +135,7 @@ func (s *Server) listIPHistory(c *gin.Context) {
 		return
 	}
 
-	var items []model.PublicIPChange
+	var items []model.PublicIPHistory
 	err := q.Order("created_at DESC, id DESC").
 		Offset(params.offset()).
 		Limit(params.PageSize).

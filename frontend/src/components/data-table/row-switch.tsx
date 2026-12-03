@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { swallowReportedError } from '@/lib/query-client'
 import { Switch } from '@/components/ui/switch'
 
 type RowSwitchProps = {
@@ -23,14 +24,13 @@ export function RowSwitch({ checked, onToggle, label }: RowSwitchProps) {
 
   return (
     <Switch
+      name='enabled'
       checked={shown}
       disabled={pending !== null}
       onCheckedChange={() => {
         setPending(!checked)
-        // The failure is toasted by the global mutation handler; caught only so
-        // the rejection is not left unhandled.
         void Promise.resolve(onToggle())
-          .catch(() => {})
+          .catch(swallowReportedError)
           .finally(() => setPending(null))
       }}
       aria-label={label}

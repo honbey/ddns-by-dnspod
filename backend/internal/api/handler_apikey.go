@@ -139,7 +139,7 @@ func (s *Server) updateAPIKey(c *gin.Context) {
 	ok(c, key)
 }
 
-// deleteAPIKey revokes a key
+// deleteAPIKey deletes a key
 func (s *Server) deleteAPIKey(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
@@ -151,8 +151,7 @@ func (s *Server) deleteAPIKey(c *gin.Context) {
 		serverError(c, tx.Error)
 		return
 	}
-	// GORM reports no error when the row is already gone, so the affected row
-	// count is what tells us whether the key ever existed
+	// A zero row count is how GORM reports a row that is already gone.
 	if tx.RowsAffected == 0 {
 		notFound(c, "API key not found")
 		return

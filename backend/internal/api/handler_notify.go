@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,14 +12,53 @@ import (
 	"ddns-by-dnspod/internal/api/middleware"
 	"ddns-by-dnspod/internal/model"
 	"ddns-by-dnspod/internal/notifier"
+	"ddns-by-dnspod/internal/notify"
 )
 
-// channelInput is the payload for creating or updating a channel. Config arrives as a JSON object.
+// errChannelConfigInternal marks failures that say something about the server,
+// not about the channel config the caller sent.
+var errChannelConfigInternal = errors.New("could not prepare channel configuration")
+
+// notifyBindingsError answers the caller's own validation errors verbatim
+// and keeps everything else out of the response body: validation is the
+// whitelist, so a storage failure that resolve grows some day fails closed
+// into a generic 500 instead of leaking err.Error().
+func notifyBindingsError(c *gin.Context, err error) {
+	var invalid *notify.ValidationError
+	if errors.As(err, &invalid) {
+		badRequest(c, invalid.Error())
+		return
+	}
+	slog.Error("could not resolve notification bindings", "error", err)
+	serverError(c, err)
+}
+
+// channelInput is the payload for creating or updating a channel. Config
+// carries only the transport settings of its type.
 type channelInput struct {
 	Name    string          `json:"name"`
 	Type    string          `json:"type"`
 	Enabled *bool           `json:"enabled"`
 	Config  json.RawMessage `json:"config"`
+}
+
+// channelConfigKeys is what each channel type may store. Anything else is
+// dropped on the way in and out: an unknown key would be a setting nobody can
+// see or edit, and older rows may still carry the removed template fields.
+var channelConfigKeys = map[string]map[string]bool{
+	model.ChannelNtfy: {
+		"server":          true,
+		"topic":           true,
+		"username":        true,
+		"password":        true,
+		"priority":        true,
+		"skip_tls_verify": true,
+	},
+	model.ChannelWebhook: {
+		"url":             true,
+		"method":          true,
+		"skip_tls_verify": true,
+	},
 }
 
 // listChannels lists channels, with the stored password removed from each config
@@ -28,15 +68,12 @@ func (s *Server) listChannels(c *gin.Context) {
 	if !fine {
 		return
 	}
-	// Masked after the read rather than in the query: the stored password is
-	// never one of the columns the page carries back.
 	for i := range channels {
 		channels[i] = maskedChannel(channels[i])
 	}
 	paged(c, channels, total, params)
 }
 
-// createChannel creates a channel
 func (s *Server) createChannel(c *gin.Context) {
 	var input channelInput
 	if !bindJSON(c, &input) {
@@ -51,10 +88,14 @@ func (s *Server) createChannel(c *gin.Context) {
 		return
 	}
 
-	// No previous config to carry a password over from on creation
+	// On create there is no stored config to carry a password over from.
 	storedConfig, err := s.mergeChannelConfig(input.Type, "", input.Config)
 	if err != nil {
-		badRequest(c, err.Error())
+		if errors.Is(err, errChannelConfigInternal) {
+			serverError(c, err)
+		} else {
+			badRequest(c, err.Error())
+		}
 		return
 	}
 
@@ -79,7 +120,6 @@ func (s *Server) createChannel(c *gin.Context) {
 	created(c, maskedChannel(ch))
 }
 
-// updateChannel updates a channel
 func (s *Server) updateChannel(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
@@ -122,7 +162,11 @@ func (s *Server) updateChannel(c *gin.Context) {
 	if len(input.Config) > 0 {
 		storedConfig, err := s.mergeChannelConfig(ch.Type, ch.Config, input.Config)
 		if err != nil {
-			badRequest(c, err.Error())
+			if errors.Is(err, errChannelConfigInternal) {
+				serverError(c, err)
+			} else {
+				badRequest(c, err.Error())
+			}
 			return
 		}
 		ch.Config = storedConfig
@@ -135,19 +179,32 @@ func (s *Server) updateChannel(c *gin.Context) {
 	ok(c, maskedChannel(ch))
 }
 
-// deleteChannel deletes a channel
 func (s *Server) deleteChannel(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
 		return
 	}
+
+	// A reference to a deleted channel would silently stop delivering, and the
+	// task that owns it would look configured. Refusing the delete says which
+	// page has to change first.
+	usedChannels, _, err := notify.Usage(s.store.DB(), []uint{id}, nil)
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	if used := usedChannels[id]; used > 0 {
+		failWithCode(c, 409, CodeChannelInUse,
+			fmt.Sprintf("this channel is used by %d notification binding(s)", used))
+		return
+	}
+
 	tx := s.store.DB().Delete(&model.NotifyChannel{}, id)
 	if tx.Error != nil {
 		serverError(c, tx.Error)
 		return
 	}
-	// GORM reports no error when the row is already gone, so the affected row
-	// count is what tells us whether the channel ever existed
+	// A zero row count is how GORM reports a row that is already gone.
 	if tx.RowsAffected == 0 {
 		notFound(c, "channel not found")
 		return
@@ -155,7 +212,11 @@ func (s *Server) deleteChannel(c *gin.Context) {
 	ok(c, gin.H{"deleted": id})
 }
 
-// testChannel sends a test message to verify the channel configuration
+// testChannel sends a test message to verify the channel configuration.
+//
+// The outcome is stored on the row, not only returned: the list has to be able
+// to say whether a channel worked the last time anyone asked, and the reason a
+// send failed is exactly what someone debugging it needs to see.
 func (s *Server) testChannel(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
@@ -172,113 +233,189 @@ func (s *Server) testChannel(c *gin.Context) {
 		Title:   "DDNS test notification",
 		Content: "This is a test message from ddns-by-dnspod; receiving it means the channel is configured correctly.",
 		Status:  "TEST",
+		Event:   "test",
 		Time:    time.Now().Format("2006-01-02 15:04:05"),
 	}
 
-	if err := s.sender.Dispatch(ch.Type, ch.Config, msg); err != nil {
-		// The reason says where the message was sent and what came back, which
-		// is worth keeping in the log but not handing to the browser
+	now := time.Now()
+	if err := s.sender.Dispatch(ch.Type, ch.Config, msg, notifier.Extras{}); err != nil {
+		// The reason names where the message was sent and what came back. It
+		// stays out of the response (it can carry a URL the browser already
+		// knows) and goes into the row the list shows.
+		reason := err.Error()
+		if len(reason) > 255 {
+			reason = reason[:255]
+		}
+		if writeErr := s.store.DB().Model(&model.NotifyChannel{}).Where("id = ?", id).Updates(map[string]any{
+			"last_test_at":     now,
+			"last_test_status": model.ChannelTestFAIL,
+			"last_test_error":  reason,
+		}).Error; writeErr != nil {
+			slog.Error("could not record the channel test", "channel", id, "error", writeErr)
+		}
 		slog.Error("test notification failed", "channel", id, "rid", middleware.RequestIDFrom(c), "error", err)
 		badRequest(c, "send failed, check the channel configuration")
 		return
 	}
-	ok(c, gin.H{"sent": true})
+
+	if err := s.store.DB().Model(&model.NotifyChannel{}).Where("id = ?", id).Updates(map[string]any{
+		"last_test_at":     now,
+		"last_test_status": model.ChannelTestOK,
+		"last_test_error":  "",
+	}).Error; err != nil {
+		slog.Error("could not record the channel test", "channel", id, "error", err)
+	}
+	ok(c, gin.H{"sent": true, "tested_at": now})
 }
 
-// mergeChannelConfig encrypts a newly supplied ntfy password.
-//
-// An empty password keeps the previously stored one, mirroring the account
-// update semantics where an empty secret means "unchanged". Without it, an edit
-// that only touches, say, the priority would silently wipe the password, because
-// the stored config is replaced wholesale.
+// defaultsInput is the payload for the deployment default bindings.
+type defaultsInput struct {
+	Notifications []notify.BindingInput `json:"notifications"`
+}
+
+// defaultViews resolves the stored defaults with the names the dialog shows.
+func (s *Server) defaultViews() ([]bindingView, error) {
+	loaded, err := notify.LoadDefaults(s.store.DB())
+	if err != nil {
+		return nil, err
+	}
+	views := make([]bindingView, 0, len(loaded))
+	for _, item := range loaded {
+		views = append(views, bindingViewOf(item))
+	}
+	return views, nil
+}
+
+// listNotifyDefaults answers the bindings every owner without its own list
+// announces through.
+func (s *Server) listNotifyDefaults(c *gin.Context) {
+	views, err := s.defaultViews()
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	ok(c, gin.H{"notifications": views})
+}
+
+// saveNotifyDefaults replaces the default bindings. They may name a template
+// for either event, or none at all, because the default list is shared by the
+// DDNS and certificate paths and the event is decided when a message is sent.
+func (s *Server) saveNotifyDefaults(c *gin.Context) {
+	var input defaultsInput
+	if !bindJSON(c, &input) {
+		return
+	}
+	refs, err := notify.ResolveDefaults(s.store.DB(), input.Notifications)
+	if err != nil {
+		notifyBindingsError(c, err)
+		return
+	}
+	if err := notify.SaveDefaults(s.store.DB(), refs); err != nil {
+		serverError(c, err)
+		return
+	}
+	slog.Info("saved the default notification bindings",
+		"bindings", len(refs),
+		"caller", middleware.CurrentUser(c),
+		"rid", middleware.RequestIDFrom(c),
+	)
+
+	views, err := s.defaultViews()
+	if err != nil {
+		serverError(c, err)
+		return
+	}
+	ok(c, gin.H{"notifications": views})
+}
+
+// listNotificationLog answers one page of delivery attempts, newest first.
+func (s *Server) listNotificationLog(c *gin.Context) {
+	var rows []model.NotificationLog
+	params, total, fine := pageRows(c, s.store.DB().Order("id DESC"), &rows)
+	if !fine {
+		return
+	}
+	paged(c, rows, total, params)
+}
+
+// mergeChannelConfig keeps only the transport keys of the type, encrypts a
+// newly supplied ntfy password and preserves the stored one when the field is
+// left blank. An edit that only touches the priority must not wipe the password.
 //
 // The old value is copied verbatim rather than encrypted again: it is already
-// the stored ciphertext, and re-encrypting it would be encrypting twice.
+// the stored ciphertext, and re-encrypting it would encrypt twice.
 func (s *Server) mergeChannelConfig(chType, oldRaw string, newRaw json.RawMessage) (string, error) {
-	if chType != model.ChannelNtfy {
-		return string(newRaw), nil
+	allowed := channelConfigKeys[chType]
+	if allowed == nil {
+		return "", fmt.Errorf("unknown channel type %q", chType)
 	}
-	// Reported as a missing config instead of the "unexpected end of JSON input"
-	// an empty payload would produce
 	if len(newRaw) == 0 {
-		return "", fmt.Errorf("config is required for an ntfy channel")
+		return "", fmt.Errorf("config is required for a %s channel", chType)
 	}
 
-	var newCfg notifier.NtfyConfig
-	if err := json.Unmarshal(newRaw, &newCfg); err != nil {
+	incoming, err := filterChannelConfig(chType, newRaw)
+	if err != nil {
 		return "", fmt.Errorf("invalid channel config: %w", err)
 	}
 
-	if newCfg.Password == "" {
-		var oldCfg notifier.NtfyConfig
-		if err := json.Unmarshal([]byte(oldRaw), &oldCfg); err == nil {
-			newCfg.Password = oldCfg.Password
-		}
-	} else {
-		encrypted, err := s.store.Encryptor().Encrypt(newCfg.Password)
-		if err != nil {
-			return "", err
-		}
-		newCfg.Password = encrypted
-	}
-
-	// Merge rather than round-trip the struct. Marshalling NtfyConfig would
-	// drop any key the struct does not declare, so a row written by a newer
-	// version of the app would silently lose its newer settings the first time
-	// an older client edits the channel.
-	//
-	// The stored config is the base and the incoming one is layered on top, so
-	// keys unknown to this build survive. The password is written separately
-	// because it is the one field handled above rather than copied verbatim.
-	merged := map[string]any{}
-	if oldRaw != "" {
-		if err := json.Unmarshal([]byte(oldRaw), &merged); err != nil {
-			// A malformed stored config cannot be merged into; starting fresh
-			// keeps the update usable instead of failing the edit outright.
-			merged = map[string]any{}
+	if chType == model.ChannelNtfy {
+		password, _ := incoming["password"].(string)
+		switch password {
+		case "":
+			old, _ := filterChannelConfig(chType, []byte(oldRaw))
+			if previous, ok := old["password"].(string); ok {
+				incoming["password"] = previous
+			}
+		default:
+			encrypted, err := s.store.Encryptor().Encrypt(password)
+			if err != nil {
+				return "", fmt.Errorf("%w: encrypt ntfy password: %w", errChannelConfigInternal, err)
+			}
+			incoming["password"] = encrypted
 		}
 	}
 
-	incoming := map[string]any{}
-	if len(newRaw) > 0 {
-		if err := json.Unmarshal(newRaw, &incoming); err != nil {
-			return "", fmt.Errorf("invalid channel config: %w", err)
-		}
-		for k, v := range incoming {
-			merged[k] = v
-		}
-	}
-	merged["password"] = newCfg.Password
-
-	encoded, err := json.Marshal(merged)
+	encoded, err := json.Marshal(incoming)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: encode channel config: %w", errChannelConfigInternal, err)
 	}
 	return string(encoded), nil
 }
 
-// maskedChannel returns a copy of the channel whose config no longer carries the
-// password. Handing the ciphertext out serves no purpose, and it stops a client
-// from sending it back and having it encrypted a second time.
-//
-// The password is removed from a generic map instead of round-tripping the
-// struct, so keys unknown to this build survive the response untouched - the
-// stored row keeps them either way, but echoing the row verbatim would make an
-// edit from an older client look like it lost them.
+// filterChannelConfig parses a config object and keeps only the keys the type
+// supports. An empty or malformed old value becomes an empty object so an edit
+// remains possible; a malformed incoming value is reported.
+func filterChannelConfig(chType string, raw []byte) (map[string]any, error) {
+	allowed := channelConfigKeys[chType]
+	out := map[string]any{}
+	if len(raw) == 0 {
+		return out, nil
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	for key, value := range parsed {
+		if allowed[key] {
+			out[key] = value
+		}
+	}
+	return out, nil
+}
+
+// maskedChannel returns a copy of the channel whose config carries only the
+// transport keys and no password. A malformed stored config is returned as an
+// empty object: echoing it back could leak a password the parser never saw.
 func maskedChannel(ch model.NotifyChannel) model.NotifyChannel {
-	if ch.Type != model.ChannelNtfy || ch.Config == "" {
-		return ch
-	}
-	var cfg map[string]any
-	if err := json.Unmarshal([]byte(ch.Config), &cfg); err != nil {
-		return ch
-	}
-	if _, ok := cfg["password"]; !ok {
-		return ch
+	cfg, err := filterChannelConfig(ch.Type, []byte(ch.Config))
+	if err != nil {
+		cfg = map[string]any{}
 	}
 	delete(cfg, "password")
 	if encoded, err := json.Marshal(cfg); err == nil {
 		ch.Config = string(encoded)
+	} else {
+		ch.Config = "{}"
 	}
 	return ch
 }

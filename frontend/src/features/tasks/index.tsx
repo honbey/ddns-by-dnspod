@@ -1,23 +1,27 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Play } from 'lucide-react'
+import { ListChecks, Loader2, Play } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { listAccounts } from '@/features/accounts/api'
 import {
-  batchCreateTasks,
+  createTask,
   deleteTask,
   listAllTasks,
   runTask,
   type TaskInput,
   updateTask,
 } from '@/features/tasks/api'
-import { parseSubDomains } from './subdomains'
 import { handleServerError } from '@/lib/handle-server-error'
-import { mapBounded } from '@/lib/lists'
-import { type DDNSTask, type TaskBatchResult } from '@/lib/types'
+import { swallowReportedError } from '@/lib/query-client'
+import { describeRunMessage } from '@/lib/describe-run-message'
+import { BULK_ACTION_CONCURRENCY, deleteBounded, mapBounded } from '@/lib/lists'
+import { useBulkProgress } from '@/lib/use-bulk-progress'
+import { finishRemoval, submitAndKeepOpen } from '@/lib/dialogs'
+import { type DDNSTask } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { AddIcon } from '@/components/icons/add-icon'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ErrorState } from '@/components/error-state'
@@ -26,15 +30,16 @@ import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { TaskDialog } from './components/task-dialog'
-import { hostOf, type TaskRowActions } from './components/tasks-columns'
+import { type TaskRowActions } from './components/tasks-columns'
+import { hostLabel } from './hosts'
 import { TasksTable } from './components/tasks-table'
 
-/** Everything down to the account id is what the API takes; the rest is history. */
+/** The API takes these fields; everything else on the task is derived. */
 function asInput(task: DDNSTask): TaskInput {
   return {
     account_id: task.account_id,
     domain: task.domain,
-    sub_domain: task.sub_domain,
+    hosts: task.hosts,
     record_type: task.record_type,
     record_line: task.record_line,
     ttl: task.ttl,
@@ -43,15 +48,6 @@ function asInput(task: DDNSTask): TaskInput {
     notify_on_change: task.notify_on_change,
   }
 }
-
-/**
- * How many requests a bulk run keeps in flight.
- *
- * Every one of them ends in a DNSPod write, so the pool is what keeps "Run all"
- * from arriving as a burst: small enough to stay clear of the provider's rate
- * limit, wide enough that a long list still finishes in one sitting.
- */
-const RUN_CONCURRENCY = 4
 
 /**
  * The list of hosts this deployment keeps pointed at itself.
@@ -86,59 +82,15 @@ export function Tasks() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['tasks'] })
 
-  // An edit answers with the one row it saved; a create answers with a whole
-  // batch, even when that batch held just one host.
-  type SaveOutcome =
-    { kind: 'edited'; task: DDNSTask } | { kind: 'created'; result: TaskBatchResult }
-
   const { mutateAsync: save, isPending: saving } = useMutation({
-    mutationFn: async ({
-      id,
-      input,
-      subDomains,
-    }: {
-      id?: number
-      input: TaskInput
-      subDomains?: string[]
-    }): Promise<SaveOutcome> => {
-      if (id !== undefined) return { kind: 'edited', task: await updateTask(id, input) }
-      // Every create goes through the batch endpoint, even one host. Otherwise
-      // a single duplicate host would be a 409 that keeps the dialog open while
-      // the same host in a longer list is simply skipped.
-      const result = await batchCreateTasks({
-        account_id: input.account_id,
-        domain: input.domain,
-        sub_domains: subDomains ?? ['@'],
-        record_type: input.record_type,
-        record_line: input.record_line,
-        ttl: input.ttl,
-        enabled: input.enabled,
-        cron_expr: input.cron_expr,
-        notify_on_change: input.notify_on_change,
-      })
-      return { kind: 'created', result }
-    },
-    onSuccess: async (outcome) => {
+    mutationFn: async ({ id, input }: { id?: number; input: TaskInput }) =>
+      id === undefined ? createTask(input) : updateTask(id, input),
+    onSuccess: async (saved) => {
       await invalidate()
       setDialogOpen(false)
-      if (outcome.kind === 'created') {
-        const { created, skipped } = outcome.result
-        if (created === 0) {
-          // Nothing was added: an all-duplicate list is information, not a
-          // success, and "Created 0 tasks" reads like a bug.
-          toast.info(t('tasks.batchNothingCreated'))
-          return
-        }
-        const message =
-          t('tasks.batchCreated', { count: created }) +
-          (skipped > 0 ? t('tasks.batchSkipped', { count: skipped }) : '')
-        toast.success(message)
-        return
-      }
-      toast.success(
-        t('tasks.saved', { host: `${outcome.task.sub_domain || '@'}.${outcome.task.domain}` })
-      )
+      toast.success(t('tasks.saved', { host: hostLabel(saved) }))
     },
+    onError: (error) => handleServerError(error, t('tasks.saveFailed')),
   })
 
   const { mutateAsync: toggle } = useMutation({
@@ -147,9 +99,7 @@ export function Tasks() {
     onSuccess: async (task) => {
       await invalidate()
       toast.success(
-        task.enabled
-          ? `${task.sub_domain || '@'}.${task.domain} resumed`
-          : `${task.sub_domain || '@'}.${task.domain} paused`
+        t(task.enabled ? 'tasks.enabledFor' : 'tasks.disabledFor', { host: hostLabel(task) })
       )
     },
   })
@@ -158,14 +108,27 @@ export function Tasks() {
     mutationFn: (id: number) => runTask(id),
     onSuccess: async (result) => {
       await Promise.all([invalidate(), queryClient.invalidateQueries({ queryKey: ['history'] })])
+      const task = tasks.find((item) => item.id === result.task_id)
+      const host = task ? hostLabel(task) : `#${result.task_id}`
       if (result.status === 'FAIL') {
-        toast.error(`${result.sub_domain || '@'}.${result.domain}: ${result.message || 'failed'}`)
+        // One failing host is what the toast is about; the count message the
+        // server wraps around it would read as a second sentence.
+        const failed = (result.records ?? []).find((row) => row.result === 'FAIL')
+        toast.error(
+          t('tasks.runFailedResult', {
+            host,
+            reason: describeRunMessage(t, failed?.message) || t('tasks.runFailedReason'),
+          })
+        )
         return
       }
       toast.success(
         result.changed
-          ? `${result.sub_domain || '@'}.${result.domain} now points at ${result.new_ip}`
-          : `${result.sub_domain || '@'}.${result.domain} was already right`
+          ? t('tasks.runChangedCount', {
+              host,
+              count: (result.records ?? []).filter((row) => row.changed).length,
+            })
+          : t('tasks.runUnchanged', { host })
       )
     },
     // A manual run that fails on the wire has no other reporter: Run all
@@ -174,45 +137,49 @@ export function Tasks() {
       const task = tasks.find((item) => item.id === id)
       handleServerError(
         error,
-        task ? t('tasks.runFailedOne', { host: hostOf(task) }) : t('tasks.runFailedMany', { id })
+        task ? t('tasks.runFailedOne', { host: hostLabel(task) }) : t('tasks.runFailedMany', { id })
       )
     },
   })
 
-  // How far a bulk run has got. A mutation's own isPending follows one call -
-  // the last one to start - so a button bound to it re-enables while most of
-  // the pool is still running.
-  const [runProgress, setRunProgress] = useState<{
-    done: number
-    total: number
-  } | null>(null)
+  const {
+    progress: runProgress,
+    start: startRun,
+    tick: tickRun,
+    clear: clearRun,
+  } = useBulkProgress()
 
   const runMany = async (ids: number[]) => {
     if (ids.length === 0 || runProgress) return
-    setRunProgress({ done: 0, total: ids.length })
-    await mapBounded(ids, RUN_CONCURRENCY, async (id) => {
+    startRun(ids.length)
+    await mapBounded(ids, BULK_ACTION_CONCURRENCY, async (id) => {
       try {
         await runAsync(id)
       } catch {
-        // Reported by the mutation's own onError; caught here so one failed
-        // task does not drain the pool and strand the rest.
+        // One failed task must not drain the pool and strand the rest.
       } finally {
-        setRunProgress((state) => (state ? { ...state, done: state.done + 1 } : state))
+        tickRun()
       }
     })
-    setRunProgress(null)
+    clearRun()
   }
 
   const { mutateAsync: remove, isPending: removingPending } = useMutation({
-    mutationFn: async (ids: number[]) => {
-      for (const id of ids) await deleteTask(id)
+    mutationFn: async (ids: number[]) => deleteBounded(ids, (id) => deleteTask(id)),
+    onSuccess: ({ deleted, failed, firstError }) => {
+      if (deleted === 0 && failed === 0) return
+      if (failed === 0) toast.success(t('tasks.removed'))
+      else if (deleted === 0) {
+        // The first failure's own wording - in use, network, whatever - says
+        // what a count cannot, so it wins over the generic refusal.
+        if (firstError) handleServerError(firstError, t('tasks.removeFailed'))
+        else toast.error(t('tasks.removeFailed'))
+      } else {
+        toast.warning(t('common.removedPartial', { deleted, failed }))
+        if (firstError) handleServerError(firstError, t('tasks.removeFailed'))
+      }
     },
-    onSuccess: () => toast.success(t('tasks.removed')),
-    onSettled: async () => {
-      // Runs on failure too; see removeSelected in records for the reasoning.
-      await invalidate()
-      setRemoving(null)
-    },
+    onSettled: () => finishRemoval(invalidate, () => setRemoving(null)),
   })
 
   const actions = useMemo<TaskRowActions>(
@@ -236,7 +203,7 @@ export function Tasks() {
         <ProfileDropdown />
       </Header>
 
-      <Main className='flex flex-1 flex-col gap-4'>
+      <Main fixed className='flex min-h-0 flex-1 flex-col gap-4'>
         <PageHeading
           title={t('nav.tasks')}
           subtitle={t('tasks.subtitle')}
@@ -248,7 +215,11 @@ export function Tasks() {
                 disabled={runProgress !== null || tasks.length === 0}
                 onClick={() => void runMany(tasks.map((task) => task.id))}
               >
-                <Play className='size-4' />
+                {runProgress ? (
+                  <Loader2 className='size-4 animate-spin' />
+                ) : (
+                  <Play className='size-4' />
+                )}
                 {runProgress
                   ? t('tasks.running', { done: runProgress.done, total: runProgress.total })
                   : t('tasks.runAll')}
@@ -260,14 +231,14 @@ export function Tasks() {
                   setDialogOpen(true)
                 }}
               >
-                <Plus className='size-4' />
+                <AddIcon icon={ListChecks} plusPosition='top-left' />
                 {t('tasks.add')}
               </Button>
             </>
           }
         />
 
-        {tasksQuery.isError ? (
+        {tasksQuery.isError && !tasksQuery.data ? (
           <ErrorState onRetry={() => void tasksQuery.refetch()} />
         ) : (
           <TasksTable
@@ -277,11 +248,13 @@ export function Tasks() {
             actions={actions}
             onBulkRun={(selected) => void runMany(selected.map((task) => task.id))}
             onBulkSetEnabled={(selected, enabled) =>
-              selected
-                .filter((task) => task.enabled !== enabled)
-                // Toasted by the mutation's own onError; caught only so the
-                // rejection is not left unhandled.
-                .forEach((task) => void toggle(task).catch(() => {}))
+              void mapBounded(
+                selected.filter((task) => task.enabled !== enabled),
+                BULK_ACTION_CONCURRENCY,
+                async (task) => {
+                  await toggle(task).catch(swallowReportedError)
+                }
+              )
             }
             onBulkDelete={setRemoving}
           />
@@ -293,20 +266,7 @@ export function Tasks() {
         onOpenChange={setDialogOpen}
         task={editing}
         saving={saving}
-        onSubmit={async (input) => {
-          try {
-            const id = editing?.id
-            await save({
-              id,
-              input,
-              subDomains: id ? undefined : parseSubDomains(input.sub_domain),
-            })
-          } catch {
-            // Swallowed: the global mutation handler has already reported the
-            // failure, with the server's own wording, and the dialog is left
-            // open so what was typed is still there to retry with.
-          }
-        }}
+        onSubmit={(input) => submitAndKeepOpen(() => save({ id: editing?.id, input }))}
       />
 
       <ConfirmDialog
@@ -318,16 +278,14 @@ export function Tasks() {
         isLoading={removingPending}
         title={
           removing?.length === 1
-            ? t('tasks.stopWatching', {
-                host: `${removing[0]?.sub_domain || '@'}.${removing[0]?.domain}`,
-              })
+            ? t('common.deleteOne', { name: removing[0] ? hostLabel(removing[0]) : '' })
             : t('tasks.removeMany', { count: removing?.length ?? 0 })
         }
         desc={t('tasks.removeDescription')}
-        confirmText={t('common.remove')}
-        // Toasted by the global mutation handler; caught only so the rejection
-        // is not left unhandled.
-        handleConfirm={() => void remove((removing ?? []).map((task) => task.id)).catch(() => {})}
+        confirmText={t('common.delete')}
+        handleConfirm={() =>
+          void remove((removing ?? []).map((task) => task.id)).catch(swallowReportedError)
+        }
       />
     </>
   )

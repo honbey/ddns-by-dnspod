@@ -118,3 +118,36 @@ func TestOpenForBackupRefusesWhatThisProcessDidNotCreate(t *testing.T) {
 		t.Fatal("an empty file must be refused: VACUUM INTO would report it as a snapshot forever")
 	}
 }
+
+// A backup directory can contain characters the sqlite driver reads as DSN
+// parameters. The integrity check must escape the path like every other open
+// does, or it would fail - and delete - a perfectly good snapshot.
+func TestIntegrityCheckEscapesThePath(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{
+		Database: config.DatabaseConfig{Path: filepath.Join(dir, "ddns.db")},
+		Crypto:   config.CryptoConfig{KeyFile: filepath.Join(dir, "secret.key")},
+	}
+	st, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	target := filepath.Join(dir, "back?#%ups", "snapshot.db")
+	db, err := OpenForBackup(cfg.Database.Path)
+	if err != nil {
+		t.Fatalf("OpenForBackup: %v", err)
+	}
+	if err := Backup(context.Background(), db, target); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close the source: %v", err)
+	}
+	if err := IntegrityCheck(target); err != nil {
+		t.Fatalf("a good snapshot in a path with ? failed the check: %v", err)
+	}
+}

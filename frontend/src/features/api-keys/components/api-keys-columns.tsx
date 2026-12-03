@@ -3,9 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { API_KEY_ANY_DOMAIN } from '@/features/api-keys/api'
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { type APIKey } from '@/lib/types'
-import { formatTime } from '@/lib/format'
+import { accountLabel, formatTime } from '@/lib/format'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,11 +14,11 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { DataTableColumnHeader } from '@/components/data-table'
 import { RowSwitch } from '@/components/data-table/row-switch'
+import { selectColumn } from '@/components/data-table/select-column'
 import { i18n } from '@/i18n'
 
 export type APIKeyRowActions = {
   onEdit: (key: APIKey) => void
-  /** Resolves when the change has landed, so the switch knows it can let go. */
   onToggle: (key: APIKey) => Promise<unknown>
   onDelete: (key: APIKey) => void
 }
@@ -44,39 +43,13 @@ export function useApiKeysColumns(
 ): ColumnDef<APIKey>[] {
   const { t } = useTranslation()
   return [
-    {
-      id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          checked={
-            table.getIsAllPageRowsSelected() ||
-            (table.getIsSomePageRowsSelected() && 'indeterminate')
-          }
-          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-          aria-label={t('common.selectAll')}
-          className='translate-y-[2px]'
-        />
-      ),
-      cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label={t('common.selectRow')}
-          className='translate-y-[2px]'
-        />
-      ),
-      enableSorting: false,
-      enableHiding: false,
-      meta: { className: 'w-8' },
-    },
+    selectColumn<APIKey>(t),
     {
       id: 'name',
       accessorFn: (key) => key.name,
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('apiKeys.nameColumn')} />
-      ),
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('common.name')} />,
       cell: ({ row }) => (
-        <div className='truncate font-medium' title={`${row.original.key_prefix}...`}>
+        <div className='truncate font-medium' title={row.original.name}>
           {row.original.name}
         </div>
       ),
@@ -88,19 +61,27 @@ export function useApiKeysColumns(
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('apiKeys.scopeColumn')} />
       ),
-      cell: ({ row }) => <span className='truncate text-sm'>{keyScope(row.original)}</span>,
+      cell: ({ row }) => {
+        const scope = keyScope(row.original)
+        return (
+          <span className='block truncate text-sm' title={scope}>
+            {scope}
+          </span>
+        )
+      },
     },
     {
       id: 'account_id',
-      accessorFn: (key) => accountNames.get(key.account_id) ?? `#${key.account_id}`,
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('apiKeys.accountColumn')} />
-      ),
-      cell: ({ row }) => (
-        <span className='text-muted-foreground truncate text-sm'>
-          {accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
-        </span>
-      ),
+      accessorFn: (key) => accountLabel(accountNames, key.account_id),
+      header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.account')} />,
+      cell: ({ row }) => {
+        const account = accountLabel(accountNames, row.original.account_id)
+        return (
+          <span className='text-muted-foreground block truncate text-sm' title={account}>
+            {account}
+          </span>
+        )
+      },
       meta: { className: 'w-32' },
     },
     {
@@ -111,7 +92,9 @@ export function useApiKeysColumns(
       ),
       cell: ({ row }) => (
         <span className='text-muted-foreground whitespace-nowrap text-sm'>
-          {row.original.last_used_at ? formatTime(row.original.last_used_at) : 'never'}
+          {row.original.last_used_at
+            ? formatTime(row.original.last_used_at)
+            : t('apiKeys.neverUsed')}
         </span>
       ),
     },
@@ -119,12 +102,12 @@ export function useApiKeysColumns(
       id: 'enabled',
       accessorFn: (key) => (key.enabled ? 'on' : 'off'),
       filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      header: () => <div className='text-sm font-medium'>{t('status.enabled')}</div>,
+      header: () => <div className='text-sm font-medium'>{t('ui.status')}</div>,
       cell: ({ row }) => (
         <RowSwitch
           checked={row.original.enabled}
           onToggle={() => actions.onToggle(row.original)}
-          label={`${row.original.enabled ? t('records.disable') : t('records.enable')} ${row.original.name}`}
+          label={`${row.original.enabled ? t('ui.disable') : t('ui.enable')} ${row.original.name}`}
         />
       ),
       enableSorting: false,

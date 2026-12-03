@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,43 +35,102 @@ const defaultTimeoutSec = 30
 // Endpoint is one IP detection source. Path is optional: when set, the
 // response is parsed as JSON and the address is read from that path; otherwise
 // the bare response body is used directly.
+//
+// ID names the ip_pool row this endpoint came from, or 0 for a source of the
+// defaults file: it is what lets the detector record an outcome on the right
+// row.
 type Endpoint struct {
-	URL  string
-	Path []string
+	ID         uint     `json:"-"`
+	URL        string   `json:"url"`
+	Path       []string `json:"path,omitempty"`
+	TimeoutSec int      `json:"-"`
 }
 
 // Detector probes the public IP, trying the pool in order and returning the first success
 type Detector struct {
-	V4Endpoints []string
-	V6Endpoints []string
-	V4JSON      []Endpoint
-	V6JSON      []Endpoint
-	Timeout     time.Duration
-	client      *http.Client
+	// The pool is swapped as a whole, never mutated in place: a settings save
+	// must not race a run that is already walking the old list.
+	pool    atomic.Pointer[Pool]
+	Timeout time.Duration
+	client  *http.Client
+
+	// OnResult, when set, is called with the row id of every source that was
+	// actually probed and the reason it failed (nil on success). A source of
+	// the defaults file has no row and is not reported. It runs on the walk's
+	// own goroutine, so an implementation must not call back into Detect.
+	OnResult func(id uint, err error)
+
+	// The walk in progress per family, if any: concurrent callers share it.
+	mu       sync.Mutex
+	v4Flight *flight
+	v6Flight *flight
 }
 
-// New builds a detector
+// flight is one pool walk several callers wait on.
+type flight struct {
+	done chan struct{}
+	ip   string
+	err  error
+}
+
 func New(v4, v6 []string, timeoutSec int) *Detector {
 	return NewWithJSON(v4, v6, nil, nil, timeoutSec)
 }
 
-// NewWithJSON builds a detector with additional JSON-returning sources for each family
+// NewWithJSON builds a detector with additional JSON-returning sources for each family.
+//
+// The JSON sources come after the plain ones: they are a fallback for hosts
+// whose only usable service returns a document, and must not outrank a plain one.
 func NewWithJSON(v4, v6 []string, v4JSON, v6JSON []Endpoint, timeoutSec int) *Detector {
+	var p Pool
+	for _, u := range v4 {
+		p.V4 = append(p.V4, Endpoint{URL: u})
+	}
+	for _, u := range v6 {
+		p.V6 = append(p.V6, Endpoint{URL: u})
+	}
+	p.V4 = append(p.V4, v4JSON...)
+	p.V6 = append(p.V6, v6JSON...)
+	return NewFromPool(p, timeoutSec)
+}
+
+// NewFromPool builds a detector from an ordered source list.
+func NewFromPool(p Pool, timeoutSec int) *Detector {
 	if timeoutSec <= 0 {
 		timeoutSec = defaultTimeoutSec
 	}
-	return &Detector{
-		V4Endpoints: v4,
-		V6Endpoints: v6,
-		V4JSON:      v4JSON,
-		V6JSON:      v6JSON,
-		Timeout:     time.Duration(timeoutSec) * time.Second,
-		client:      &http.Client{Timeout: time.Duration(timeoutSec) * time.Second},
+	d := &Detector{
+		Timeout: time.Duration(timeoutSec) * time.Second,
+		client:  &http.Client{Timeout: time.Duration(timeoutSec) * time.Second},
 	}
+	d.SetPool(p)
+	return d
+}
+
+// SetPool replaces the sources later runs walk.
+//
+// A run already in flight keeps the pool it started with: replacing a broken
+// source must not tear the address out from under a request halfway through it.
+func (d *Detector) SetPool(p Pool) {
+	snapshot := p.Clone()
+	d.pool.Store(&snapshot)
+}
+
+// Pool returns the sources currently in use.
+func (d *Detector) Pool() Pool {
+	if p := d.pool.Load(); p != nil {
+		return p.Clone()
+	}
+	return Pool{}
 }
 
 // Detect probes the public IP for an address family.
 // The result is validated against the family so an IPv4 never lands in an AAAA record.
+//
+// Concurrent callers for the same family share one walk of the pool: a Run All
+// fires several task runs at once, and every one of them needs the same
+// answer. A caller that gives up while it waits stops waiting; the walk itself
+// belongs to the caller that started it.
 //
 // The pool is walked one source at a time, in configuration order, and the
 // first usable answer wins. Probing every source at once used to be the way,
@@ -82,15 +143,49 @@ func NewWithJSON(v4, v6 []string, v4JSON, v6JSON []Endpoint, timeoutSec int) *De
 // for longer than the configured timeout, and the caller's context still caps
 // the whole call.
 func (d *Detector) Detect(ctx context.Context, family Family) (string, error) {
-	endpoints, jsonEndpoints := d.V4Endpoints, d.V4JSON
+	d.mu.Lock()
+	slot := &d.v4Flight
 	if family == V6 {
-		endpoints, jsonEndpoints = d.V6Endpoints, d.V6JSON
+		slot = &d.v6Flight
+	}
+	if *slot != nil {
+		f := *slot
+		d.mu.Unlock()
+		select {
+		case <-f.done:
+			return f.ip, f.err
+		case <-ctx.Done():
+			return "", fmt.Errorf("detection aborted: %w", ctx.Err())
+		}
+	}
+	f := &flight{done: make(chan struct{})}
+	*slot = f
+	d.mu.Unlock()
+
+	f.ip, f.err = d.detect(ctx, family)
+
+	d.mu.Lock()
+	*slot = nil
+	d.mu.Unlock()
+	close(f.done)
+	return f.ip, f.err
+}
+
+// detect is the walk itself, run once per family even when several callers ask
+// at the same time.
+func (d *Detector) detect(ctx context.Context, family Family) (string, error) {
+	var endpoints []Endpoint
+	if p := d.pool.Load(); p != nil {
+		endpoints = p.V4
+		if family == V6 {
+			endpoints = p.V6
+		}
 	}
 
 	var lastErr error
 
 	// sourcesLeft drives the per-source deadline below
-	sourcesLeft := len(endpoints) + len(jsonEndpoints)
+	sourcesLeft := len(endpoints)
 
 	// sourceDeadline caps one source by its share of what is left of the
 	// caller's budget, rather than giving each of them the full timeout: with
@@ -113,14 +208,28 @@ func (d *Detector) Detect(ctx context.Context, family Family) (string, error) {
 		return deadline
 	}
 
+	// report hands the outcome of one probe to the health recorder, if any.
+	report := func(e Endpoint, err error) {
+		if d.OnResult != nil && e.ID != 0 {
+			d.OnResult(e.ID, err)
+		}
+	}
+
 	// try returns the address when this source answered with a usable one
-	try := func(url string, path []string, isJSON bool) (string, bool) {
+	try := func(e Endpoint) (string, bool) {
 		if ctx.Err() != nil {
 			return "", false
 		}
 
 		deadline := sourceDeadline()
 		sourcesLeft--
+		// A source may bound itself tighter than the walk does, so one slow
+		// service cannot use up the share the rest of the pool needs.
+		if e.TimeoutSec > 0 {
+			if own := time.Duration(e.TimeoutSec) * time.Second; own < deadline {
+				deadline = own
+			}
+		}
 		// Nothing left to hand out: reported as an abort below rather than as a
 		// source that answered nothing, which a zero or negative timeout would
 		// make every remaining source look like.
@@ -131,32 +240,36 @@ func (d *Detector) Detect(ctx context.Context, family Family) (string, error) {
 		probeCtx, cancel := context.WithTimeout(ctx, deadline)
 		defer cancel()
 
-		raw, err := d.fetch(probeCtx, url)
-		if err == nil && isJSON {
-			raw, err = extractJSONPath(raw, path)
+		raw, err := d.fetch(probeCtx, e.URL)
+		if err == nil && len(e.Path) > 0 {
+			raw, err = extractJSONPath(raw, e.Path)
 			if err != nil {
-				err = fmt.Errorf("%s JSON parse failed: %w", url, err)
+				err = fmt.Errorf("%s JSON parse failed: %w", e.URL, err)
 			}
 		}
 		if err == nil {
 			var ip string
-			if ip, err = d.validate(raw, family, url); err == nil {
+			if ip, err = d.validate(raw, family, e.URL); err == nil {
+				report(e, nil)
 				return ip, true
 			}
 		}
+		if err != nil && ctx.Err() != nil {
+			// The caller abandoned the walk - a browser left or the process is
+			// shutting down - and the request was cut short with it. That is not
+			// the source failing; recording it would turn a restart into a strike.
+			// A timeout of the probe's own leaves ctx.Err() nil and is still a
+			// failure, reported below.
+			lastErr = err
+			return "", false
+		}
+		report(e, err)
 		lastErr = err
 		return "", false
 	}
 
 	for _, endpoint := range endpoints {
-		if ip, ok := try(endpoint, nil, false); ok {
-			return ip, nil
-		}
-	}
-	// The JSON sources come last: they are a fallback for hosts whose only
-	// usable service returns a document, and must not outrank a plain one.
-	for _, ep := range jsonEndpoints {
-		if ip, ok := try(ep.URL, ep.Path, true); ok {
+		if ip, ok := try(endpoint); ok {
 			return ip, nil
 		}
 	}
@@ -175,12 +288,41 @@ func (d *Detector) Detect(ctx context.Context, family Family) (string, error) {
 	return "", fmt.Errorf("every detection endpoint failed: %w", lastErr)
 }
 
+// ProbeEndpoint asks one source and returns the address it answered with.
+//
+// It is what the settings page's test button runs: the pool walk only reports
+// the last failure of a whole family, which says nothing about the one source
+// being edited. The outcome is not recorded on the row here; the caller
+// decides whether a manual probe counts as health.
+func (d *Detector) ProbeEndpoint(ctx context.Context, ep Endpoint, family Family) (string, error) {
+	timeout := d.Timeout
+	if ep.TimeoutSec > 0 && time.Duration(ep.TimeoutSec)*time.Second < timeout {
+		timeout = time.Duration(ep.TimeoutSec) * time.Second
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	raw, err := d.fetch(probeCtx, ep.URL)
+	if err != nil {
+		return "", err
+	}
+	if len(ep.Path) > 0 {
+		raw, err = extractJSONPath(raw, ep.Path)
+		if err != nil {
+			return "", fmt.Errorf("%s JSON parse failed: %w", ep.URL, err)
+		}
+	}
+	return d.validate(raw, family, ep.URL)
+}
+
 // validate checks that raw is a legal IP of the requested family.
 func (d *Detector) validate(raw string, family Family, endpoint string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	ip := net.ParseIP(raw)
 	if ip == nil {
-		return "", fmt.Errorf("%s did not return a valid IP: %q", endpoint, raw)
+		// The response body is deliberately not included: it may hold
+		// unrelated upstream content and ends up in logs.
+		return "", fmt.Errorf("%s did not return a valid IP (response length %d)", endpoint, len(raw))
 	}
 	isV4 := ip.To4() != nil
 	switch {

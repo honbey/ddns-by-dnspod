@@ -1,3 +1,5 @@
+// First, so no parse can reach the CSP probe: see the module for the details.
+import '@/lib/zod-jitless'
 import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -139,5 +141,6 @@ void bootstrap().catch((error: unknown) => {
   const root = document.getElementById('root')
   if (!root) return
   const reason = error instanceof Error ? error.message : String(error)
+  // Hardcoded on purpose: i18n may not be initialized when bootstrap fails.
   root.textContent = `The app could not start: ${reason}. Reload the page to try again.`
 })

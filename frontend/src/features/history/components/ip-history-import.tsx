@@ -86,6 +86,7 @@ export function IPHistoryImport() {
     <>
       <input
         ref={fileInput}
+        name='file'
         type='file'
         accept='.csv,text/csv'
         className='hidden'

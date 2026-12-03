@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tcCommon "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
@@ -116,6 +118,10 @@ type CreateRecordInput struct {
 	Weight     uint64
 	Status     string
 	Remark     string
+	// GroupID puts the record into one of the domain's record groups; 0 leaves
+	// it in the default one. Only creation can choose: ModifyRecord carries no
+	// group, so a record cannot be moved afterwards.
+	GroupID uint64
 }
 
 // ModifyRecordInput is the input for updating a record.
@@ -152,6 +158,12 @@ type Client struct {
 	domainGroups *cache[[]DomainGroup]
 	records      *cache[*RecordPage]
 	lines        *cache[[]Line]
+	groups       *cache[[]Group]
+
+	// domainWalk serialises the cold path of ListDomains. The listing is read
+	// by certificate writes too, and a miss walks up to twenty pages: without
+	// this, N writers all walk it at once and spend the account's read budget.
+	domainWalk sync.Mutex
 }
 
 // CacheTTL holds the lifetime of cached read results
@@ -183,7 +195,6 @@ func NewClientWithCache(secretID, secretKey, endpoint string, timeoutSec int, tt
 		timeoutSec = 30
 	}
 
-	// Note: the new SDK uses common.NewCredential; credential.NewSecretIdSecretKey has been removed
 	cred := tcCommon.NewCredential(secretID, secretKey)
 
 	cpf := profile.NewClientProfile()
@@ -200,6 +211,7 @@ func NewClientWithCache(secretID, secretKey, endpoint string, timeoutSec int, tt
 		domainGroups: newCache[[]DomainGroup](ttl.Domains),
 		records:      newCache[*RecordPage](ttl.Records),
 		lines:        newCache[[]Line](ttl.Lines),
+		groups:       newCache[[]Group](ttl.Domains),
 	}, nil
 }
 
@@ -218,6 +230,11 @@ func (c *Client) Verify() error {
 // every caller for the length of the TTL. The context is honoured between
 // pages, which is where a listing of a large account can be abandoned.
 func (c *Client) ListDomains(ctx context.Context) ([]Domain, error) {
+	// Held across the walk, not across a hit: the caller below re-reads the
+	// cache once it has the lock, so a queue of writers becomes one walk.
+	c.domainWalk.Lock()
+	defer c.domainWalk.Unlock()
+
 	if cached, ok := c.domains.get("all"); ok {
 		// A copy, as the record listing does: the entry is shared with every
 		// other request, which silently corrupts the cache if a caller appends
@@ -311,6 +328,19 @@ func (c *Client) ListDomainGroups(ctx context.Context) ([]DomainGroup, error) {
 // and a caller that gave up - a run past its timeout, a browser that went away -
 // must not keep paying for the rest.
 func (c *Client) ListRecords(ctx context.Context, domain string, f RecordFilter) (*RecordPage, error) {
+	return c.listRecords(ctx, domain, f, true)
+}
+
+// ListRecordsFresh reads the listing without consulting or filling the cache.
+// Write-path ownership checks use it: a record created or moved in the console
+// is not in a cached page, and rejecting it as missing would be a false result.
+// The read is uncached but does not evict anything, so it cannot make the next
+// ordinary listing pay for another round trip.
+func (c *Client) ListRecordsFresh(ctx context.Context, domain string, f RecordFilter) (*RecordPage, error) {
+	return c.listRecords(ctx, domain, f, false)
+}
+
+func (c *Client) listRecords(ctx context.Context, domain string, f RecordFilter, cached bool) (*RecordPage, error) {
 	// Offset and Limit are excluded from the key on purpose. Including them made
 	// each page of a listing a separate entry, and an entry holds up to maxLimit
 	// records, so flipping through a few pages pinned a lot of memory.
@@ -320,8 +350,12 @@ func (c *Client) ListRecords(ctx context.Context, domain string, f RecordFilter)
 	// different groups must never share a cache entry.
 	key := fmt.Sprintf("%s|%s|%s|%s|%s|%d",
 		domain, f.SubDomain, f.RecordType, f.Line, f.Keyword, f.GroupID)
-	if cached, ok := c.records.get(key); ok {
-		return pageSlice(cached, f.Offset, f.Limit), nil
+	var seen uint64
+	if cached {
+		seen = c.records.epoch()
+		if hit, ok := c.records.get(key); ok {
+			return pageSlice(hit, f.Offset, f.Limit), nil
+		}
 	}
 
 	// Read in full rather than as one call: the API caps a response at maxLimit
@@ -367,7 +401,9 @@ func (c *Client) ListRecords(ctx context.Context, domain string, f RecordFilter)
 	}
 
 	page := &RecordPage{Records: records, Total: total}
-	c.records.set(key, page)
+	if cached {
+		c.records.setIfEpoch(key, page, seen)
+	}
 	return pageSlice(page, f.Offset, f.Limit), nil
 }
 
@@ -541,27 +577,154 @@ func (c *Client) invalidateRecords(domain string) {
 //
 // These are tags inside a single domain, used by the DNSPod console to organise
 // records by purpose. They are distinct from domain groups, which span domains.
-func (c *Client) ListRecordGroups(domain string) ([]Group, error) {
-	req := sdk.NewDescribeRecordGroupListRequest()
-	req.Domain = tcCommon.StringPtr(domain)
+func (c *Client) ListRecordGroups(ctx context.Context, domain string) ([]Group, error) {
+	return c.listRecordGroups(ctx, domain, true)
+}
 
-	resp, err := c.cli.DescribeRecordGroupList(req)
-	if err != nil {
+// ListRecordGroupsFresh reads every page without the cache. Write-path
+// ownership checks use it so a group created in the console is visible now,
+// and a group past the first page is never mistaken for a missing one.
+func (c *Client) ListRecordGroupsFresh(ctx context.Context, domain string) ([]Group, error) {
+	return c.listRecordGroups(ctx, domain, false)
+}
+
+func (c *Client) listRecordGroups(ctx context.Context, domain string, cached bool) ([]Group, error) {
+	var seen uint64
+	if cached {
+		seen = c.groups.epoch()
+		if hit, ok := c.groups.get(domain); ok {
+			return append([]Group(nil), hit...), nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("list record groups (domain=%s): %w", domain, err)
 	}
-	if resp.Response == nil {
-		return nil, nil
+
+	// The provider returns no total count, so a full listing is read by
+	// walking until a short page. 100 is the usual ceiling for the provider's
+	// list APIs; a lower one would fail loudly instead of truncating silently.
+	// The page cap only guards an endpoint that never returns a short page.
+	const pageSize = 100
+	const maxPages = 20
+	var groups []Group
+	var offset uint64
+	for page := 0; page < maxPages; page++ {
+		req := sdk.NewDescribeRecordGroupListRequest()
+		req.Domain = tcCommon.StringPtr(domain)
+		req.Offset = tcCommon.Uint64Ptr(offset)
+		req.Limit = tcCommon.Uint64Ptr(pageSize)
+
+		resp, err := c.cli.DescribeRecordGroupList(req)
+		if err != nil {
+			return nil, fmt.Errorf("list record groups (domain=%s): %w", domain, err)
+		}
+		if resp.Response == nil {
+			break
+		}
+		for _, g := range resp.Response.GroupList {
+			groups = append(groups, Group{
+				ID:   derefU64(g.GroupId),
+				Name: derefStr(g.GroupName),
+				Type: derefStr(g.GroupType),
+			})
+		}
+		if len(resp.Response.GroupList) < pageSize {
+			break
+		}
+		offset += pageSize
 	}
 
-	groups := make([]Group, 0, len(resp.Response.GroupList))
-	for _, g := range resp.Response.GroupList {
-		groups = append(groups, Group{
-			ID:   derefU64(g.GroupId),
-			Name: derefStr(g.GroupName),
-			Type: derefStr(g.GroupType),
-		})
+	if cached {
+		// Groups outlive the records inside them, so the same TTL as the domain
+		// listing is enough; a group created in the console shows up within it.
+		c.groups.setIfEpoch(domain, groups, seen)
 	}
 	return groups, nil
+}
+
+// CreateRecordGroup adds a record group to a domain and returns its ID.
+func (c *Client) CreateRecordGroup(ctx context.Context, domain, name string) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, fmt.Errorf("create record group (%s): %w", domain, err)
+	}
+	req := sdk.NewCreateRecordGroupRequest()
+	req.Domain = tcCommon.StringPtr(domain)
+	req.GroupName = tcCommon.StringPtr(name)
+	resp, err := c.cli.CreateRecordGroup(req)
+	if err != nil {
+		return 0, fmt.Errorf("create record group (%s): %w", domain, err)
+	}
+	if resp.Response == nil || resp.Response.GroupId == nil {
+		return 0, fmt.Errorf("create record group (%s): response carries no GroupId", domain)
+	}
+	c.groups.invalidateKey(domain)
+	return derefU64(resp.Response.GroupId), nil
+}
+
+// RenameRecordGroup changes the display name of a record group. The cached
+// record listings need no invalidation: records carry a group id, never its
+// name, so a rename cannot make one of those pages stale.
+func (c *Client) RenameRecordGroup(ctx context.Context, domain string, id uint64, name string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("rename record group (id=%d): %w", id, err)
+	}
+	req := sdk.NewModifyRecordGroupRequest()
+	req.Domain = tcCommon.StringPtr(domain)
+	req.GroupId = tcCommon.Uint64Ptr(id)
+	req.GroupName = tcCommon.StringPtr(name)
+	if _, err := c.cli.ModifyRecordGroup(req); err != nil {
+		return fmt.Errorf("rename record group (id=%d): %w", id, err)
+	}
+	c.groups.invalidateKey(domain)
+	return nil
+}
+
+// DeleteRecordGroup removes a record group. Records already in it return to
+// the default group at the provider, so no local record cache is touched.
+func (c *Client) DeleteRecordGroup(ctx context.Context, domain string, id uint64) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("delete record group (id=%d): %w", id, err)
+	}
+	req := sdk.NewDeleteRecordGroupRequest()
+	req.Domain = tcCommon.StringPtr(domain)
+	req.GroupId = tcCommon.Uint64Ptr(id)
+	if _, err := c.cli.DeleteRecordGroup(req); err != nil {
+		return fmt.Errorf("delete record group (id=%d): %w", id, err)
+	}
+	c.groups.invalidateKey(domain)
+	// Records in the deleted group return to the default group, so every
+	// group-filtered listing for this domain is now stale.
+	c.invalidateRecords(domain)
+	return nil
+}
+
+// MoveRecordsToGroup moves records into a group in one call. GroupId 0 targets
+// the default group. The provider accepts multiple record ids separated by '|',
+// and it does not validate them: an unknown id is accepted silently, so the
+// caller must check ownership first. Verified live on 2026-12-03.
+//
+// The API documents no batch size; callers cap a request at 100 ids
+// (maxBatchItems), which is the provider's own limit as observed.
+func (c *Client) MoveRecordsToGroup(ctx context.Context, domain string, recordIDs []uint64, groupID uint64) error {
+	if len(recordIDs) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("move records to group (domain=%s): %w", domain, err)
+	}
+	ids := make([]string, 0, len(recordIDs))
+	for _, id := range recordIDs {
+		ids = append(ids, strconv.FormatUint(id, 10))
+	}
+	req := sdk.NewModifyRecordToGroupRequest()
+	req.Domain = tcCommon.StringPtr(domain)
+	req.RecordId = tcCommon.StringPtr(strings.Join(ids, "|"))
+	req.GroupId = tcCommon.Uint64Ptr(groupID)
+	if _, err := c.cli.ModifyRecordToGroup(req); err != nil {
+		return fmt.Errorf("move records to group (domain=%s): %w", domain, err)
+	}
+	c.invalidateRecords(domain)
+	return nil
 }
 
 // CreateRecord creates a record and returns the new record ID
@@ -593,6 +756,11 @@ func (c *Client) CreateRecord(domain string, in CreateRecordInput) (uint64, erro
 	// type; zero means every one of them carries the same share.
 	if in.Weight > 0 {
 		req.Weight = tcCommon.Uint64Ptr(in.Weight)
+	}
+	// Groups organise the records of one domain; 0 is the default group and is
+	// left out rather than sent as a zero.
+	if in.GroupID > 0 {
+		req.GroupId = tcCommon.Uint64Ptr(in.GroupID)
 	}
 
 	resp, err := c.cli.CreateRecord(req)
@@ -680,13 +848,12 @@ func (c *Client) SetRecordStatus(domain string, recordID uint64, enable bool) er
 	return nil
 }
 
-// IsRateLimited reports whether an error comes from the DNSPod rate limiter.
+// IsRateLimited reports whether the provider refused the call for sending too
+// many requests.
 //
 // The Chinese markers are not leftovers: the upstream answers in Chinese
 // (X-TC-Language defaults to zh-CN in the SDK), so they have to stay in that
 // language for the match to keep working.
-// IsRateLimited reports whether the provider refused the call for sending too
-// many requests.
 //
 // The typed error carries the provider's own verdict: RequestLimitExceeded is
 // the code the API returns for a rate limit, and it is read from the error's
@@ -733,6 +900,60 @@ func IsRecordNotFound(err error) bool {
 		}
 	}
 	return false
+}
+
+// sdkErrorMatches prefers the typed SDK error code over message text: a code
+// survives a wording change upstream, while the text is only a fallback for
+// errors the SDK did not type. Chinese markers match the provider's own
+// wording (the SDK defaults to zh-CN) and must not be translated.
+func sdkErrorMatches(err error, codes, markers []string) bool {
+	if err == nil {
+		return false
+	}
+	var sdkErr *sdkerrors.TencentCloudSDKError
+	if errors.As(err, &sdkErr) {
+		code := sdkErr.GetCode()
+		for _, candidate := range codes {
+			if strings.Contains(code, candidate) {
+				return true
+			}
+		}
+	}
+	msg := err.Error()
+	for _, marker := range markers {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsGroupNameInvalid reports a group name the provider refuses for its
+// spelling or length. A broad marker such as "分组名称" is deliberately absent:
+// errors like "分组名称不存在" must keep their own status code.
+func IsGroupNameInvalid(err error) bool {
+	return sdkErrorMatches(err,
+		[]string{"GroupNameInvalid", "InvalidParameter.GroupName"},
+		[]string{"分组名长度超过", "分组名称不合法", "分组名称格式错误", "分组名称长度"})
+}
+
+// IsGroupNameExists reports a group name already used on the domain.
+// The live provider reports duplicates as "分组重复" under the same generic
+// code as every other group failure, so the text marker carries the meaning.
+func IsGroupNameExists(err error) bool {
+	return sdkErrorMatches(err,
+		[]string{"GroupNameExists", "GroupNameOccupied"},
+		[]string{"分组重复", "分组名称已存在", "分组已存在"})
+}
+
+// IsGroupNotFound reports a group id the domain does not have. All group
+// errors share InvalidParameter.OperateFailed upstream, so the Chinese
+// marker is what distinguishes this case; it was verified against live
+// responses for both rename and delete.
+func IsGroupNotFound(err error) bool {
+	return sdkErrorMatches(err,
+		[]string{"GroupIdInvalid", "GroupNotExists", "NoDataOfGroup", "InvalidParameter.GroupId"},
+		[]string{"分组不存在", "分组编号错误", "记录分组不存在"})
 }
 
 func derefStr(p *string) string {

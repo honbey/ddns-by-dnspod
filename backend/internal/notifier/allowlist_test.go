@@ -73,7 +73,7 @@ func TestDialGuardCoversRedirects(t *testing.T) {
 	defer first.Close()
 
 	s := New(nil, Config{AllowPrivate: []string{"127.0.0.1/32"}})
-	err := s.SendWebhook(WebhookConfig{URL: first.URL}, Message{})
+	err := s.SendWebhook(WebhookConfig{URL: first.URL}, Message{}, Extras{})
 	if err == nil {
 		t.Fatal("the redirect to the IPv6 loopback must be refused")
 	}
@@ -91,7 +91,7 @@ func TestDialGuardAllowsListedInternalAddress(t *testing.T) {
 	defer target.Close()
 
 	allowed := New(nil, Config{AllowPrivate: []string{"127.0.0.1/32"}})
-	if err := allowed.SendWebhook(WebhookConfig{URL: target.URL}, Message{}); err != nil {
+	if err := allowed.SendWebhook(WebhookConfig{URL: target.URL}, Message{}, Extras{}); err != nil {
 		t.Fatalf("a listed internal address must be reachable: %v", err)
 	}
 }
@@ -112,7 +112,7 @@ func TestIsRestricted(t *testing.T) {
 // ntfy shares the same guard, so an internal server needs the allow list too
 func TestSendNtfyChecksTheServer(t *testing.T) {
 	blocked := New(nil, Config{})
-	err := blocked.SendNtfy(NtfyConfig{Server: "http://169.254.169.254", Topic: "ddns"}, Message{})
+	err := blocked.SendNtfy(NtfyConfig{Server: "http://169.254.169.254", Topic: "ddns"}, Message{}, Extras{})
 	if err == nil {
 		t.Fatal("an internal ntfy server must be refused")
 	}
@@ -135,7 +135,7 @@ func TestDialGuardAllowsANameOnTheAllowList(t *testing.T) {
 
 	named := strings.Replace(target.URL, "127.0.0.1", "localhost", 1)
 	s := New(nil, Config{AllowPrivate: []string{"127.0.0.0/8", "::1/128"}})
-	if err := s.SendWebhook(WebhookConfig{URL: named}, Message{}); err != nil {
+	if err := s.SendWebhook(WebhookConfig{URL: named}, Message{}, Extras{}); err != nil {
 		t.Fatalf("a name that resolves to a listed address must be reachable: %v", err)
 	}
 }
@@ -153,7 +153,7 @@ func TestDialGuardRefusesANameThatResolvesElsewhere(t *testing.T) {
 
 	named := strings.Replace(target.URL, "127.0.0.1", "localhost", 1)
 	s := New(nil, Config{})
-	err := s.SendWebhook(WebhookConfig{URL: named}, Message{})
+	err := s.SendWebhook(WebhookConfig{URL: named}, Message{}, Extras{})
 	if err == nil {
 		t.Fatal("a name resolving to the loopback must be refused without an allow list")
 	}

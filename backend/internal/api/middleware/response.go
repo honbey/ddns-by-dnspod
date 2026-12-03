@@ -21,9 +21,16 @@ func WriteError(c *gin.Context, status int, message string) {
 	writeError(c, status, "", message)
 }
 
-// WriteCodedError adds the contract's optional code.
 func WriteCodedError(c *gin.Context, status int, code, message string) {
 	writeError(c, status, code, message)
+}
+
+// WriteErrorWithoutRequestID answers past the auth budget: a flooding source
+// gets nothing to correlate its own answers with, so the request id is
+// withheld even though the middleware knows it.
+func WriteErrorWithoutRequestID(c *gin.Context, status int, message string) {
+	c.Abort()
+	WriteJSON(c, status, gin.H{"error": message})
 }
 
 func writeError(c *gin.Context, status int, code, message string) {

@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"ddns-by-dnspod/internal/config"
+	"ddns-by-dnspod/internal/model"
 )
 
 // Where the document sits, relative to this package. openapi.yml is the only
@@ -199,17 +200,77 @@ func TestContractResponses(t *testing.T) {
 		expectDocumented(t, r, router, http.MethodGet, "/api/v1/domains/example.com/records", "", http.StatusUnauthorized)
 	})
 
-	// The batch result and the 409 it shares with single-task creation are new
-	// shapes in the document. Neither needs a DNSPod credential, so they can be
-	// checked here with nothing but a local account.
+	// A multi-host task and the 409 it shares with a single overlapping host are
+	// the shapes in the document. Neither needs a DNSPod credential, so they can
+	// be checked here with nothing but a local account.
 	t.Run("task creation answers inside the contract", func(t *testing.T) {
 		account := newTestAccount(t, srv)
 		id := itoa(account.ID)
-		batch := `{"account_id":` + id + `,"domain":"example.com","sub_domains":["www","api"],"cron_expr":"*/5 * * * *"}`
-		expectDocumented(t, r, router, http.MethodPost, "/api/ddns/tasks/batch", batch, http.StatusOK)
+		created := `{"account_id":` + id + `,"domain":"example.com","hosts":["www","api"],"cron_expr":"*/5 * * * *"}`
+		expectDocumented(t, r, router, http.MethodPost, "/api/ddns/tasks", created, http.StatusCreated)
 
-		single := `{"account_id":` + id + `,"domain":"example.com","sub_domain":"www","cron_expr":"*/10 * * * *"}`
-		expectDocumented(t, r, router, http.MethodPost, "/api/ddns/tasks", single, http.StatusConflict)
+		overlap := `{"account_id":` + id + `,"domain":"example.com","hosts":["www","other"],"cron_expr":"*/10 * * * *"}`
+		expectDocumented(t, r, router, http.MethodPost, "/api/ddns/tasks", overlap, http.StatusConflict)
+	})
+
+	// A source is a row like any other the API adds, so its create answers 201.
+	t.Run("the IP pool answers inside the contract", func(t *testing.T) {
+		expectDocumented(t, r, router, http.MethodGet, "/api/settings/ip-pool", "", http.StatusOK)
+		expectDocumented(t, r, router, http.MethodPost, "/api/settings/ip-pool",
+			`{"name":"v4","url":"https://v4.example.com/ip","family":"v4"}`, http.StatusCreated)
+	})
+
+	// A template something is bound to keeps its event: the refusal and its
+	// code are shapes the SPA switches on.
+	t.Run("a template change answers inside the contract", func(t *testing.T) {
+		account := model.Account{Name: "tpl-acc", SecretID: "id", SecretKey: "key"}
+		if err := srv.store.DB().Create(&account).Error; err != nil {
+			t.Fatalf("create account: %v", err)
+		}
+		channel := model.NotifyChannel{Name: "hook", Type: model.ChannelWebhook, Enabled: true, Config: `{"url":"https://example.com"}`}
+		if err := srv.store.DB().Create(&channel).Error; err != nil {
+			t.Fatalf("create channel: %v", err)
+		}
+		template := model.NotifyTemplate{Name: "body", Event: model.NotifyEventDDNS, Body: "x"}
+		if err := srv.store.DB().Create(&template).Error; err != nil {
+			t.Fatalf("create template: %v", err)
+		}
+		task := model.DDNSTask{
+			AccountID: account.ID, Domain: "example.com", Hosts: model.HostList{"@"},
+			Notifications: model.NotificationList{{ChannelID: channel.ID, TemplateID: template.ID}},
+		}
+		if err := srv.store.DB().Create(&task).Error; err != nil {
+			t.Fatalf("create task: %v", err)
+		}
+		expectDocumented(t, r, router, http.MethodPut, "/api/notify/templates/"+itoa(template.ID),
+			`{"name":"body","event":"certificate","body":"x"}`, http.StatusConflict)
+	})
+
+	// The 202 carries the row the schema requires, notifications list
+	// included: it is the shape the UI watches for progress.
+	t.Run("an issuance answers inside the contract", func(t *testing.T) {
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-release
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"newNonce":"","newAccount":""}`))
+		}))
+		t.Cleanup(endpoint.Close)
+
+		srv, cfg := newTestServer(t, func(cfg *config.Config) {
+			cfg.ACME.Enabled = true
+			cfg.ACME.Directory = endpoint.URL
+			cfg.ACME.Timeout = 60
+			cfg.DNSPod.Endpoint = endpoint.URL
+			cfg.DNSPod.Timeout = 2
+		})
+		r := gin.New()
+		srv.RegisterRoutes(r, *cfg)
+
+		account := newTestAccount(t, srv)
+		created := decodeCertificate(t, do(t, srv, cfg, http.MethodPost, "/api/certificates", certificatePayload(account.ID)))
+		expectDocumented(t, r, router, http.MethodPost, "/api/certificates/"+itoa(created.ID)+"/issue", "", http.StatusAccepted)
 	})
 }
 

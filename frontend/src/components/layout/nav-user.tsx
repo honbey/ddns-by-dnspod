@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
-import { getDisplayNameInitials } from '@/lib/utils'
+import { getDisplayNameInitial } from '@/lib/utils'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
 
@@ -19,13 +19,13 @@ type NavUserProps = {
  */
 export function NavUser({ user }: NavUserProps) {
   const { t } = useTranslation()
-  const initials = getDisplayNameInitials(user.name)
+  const initials = getDisplayNameInitial(user.name)
 
   return (
     <SidebarMenu>
       <SidebarMenuItem>
-        <SidebarMenuButton size='lg' asChild tooltip={t('nav.settings')}>
-          <Link to='/settings'>
+        <SidebarMenuButton size='lg' asChild tooltip={t('nav.profile')}>
+          <Link to='/me/profile'>
             <Avatar className='h-8 w-8 rounded-lg'>
               <AvatarFallback className='rounded-lg'>{initials}</AvatarFallback>
             </Avatar>

@@ -72,6 +72,7 @@ export function AppearanceForm() {
           </FormLabel>
           <div className='relative w-max'>
             <select
+              name='locale'
               aria-labelledby={languageLabelId}
               className={cn(
                 buttonVariants({ variant: 'outline' }),

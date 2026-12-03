@@ -35,22 +35,19 @@ export function DataTableBulkActions<TData>({
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [announcement, setAnnouncement] = useState('')
 
-  // Announce selection changes to screen readers
   useEffect(() => {
     if (selectedCount > 0) {
-      const message = t('table.selected', { count: selectedCount, entity: entityName })
+      const message = t('table.selectedSummary', { count: selectedCount, entity: entityName })
 
       // Tracks whether this run is still the current one: the announcement used
       // to be set after the toolbar had already gone, when the selection was
       // cleared or its row removed before the microtask ran.
       let live = true
 
-      // Use queueMicrotask to defer state update and avoid cascading renders
       queueMicrotask(() => {
         if (live) setAnnouncement(message)
       })
 
-      // Clear announcement after a delay
       const timer = setTimeout(() => setAnnouncement(''), 3000)
       return () => {
         live = false

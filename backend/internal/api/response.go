@@ -44,8 +44,8 @@ func notFound(c *gin.Context, message string) {
 	fail(c, http.StatusNotFound, message)
 }
 
-// serverError logs the cause and returns only the request id. A cancelled
-// request is a closed tab, not a fault.
+// serverError logs the cause and answers with a generic message plus the
+// request id. A cancelled request is a closed tab, not a fault.
 func serverError(c *gin.Context, err error) {
 	if errors.Is(err, context.Canceled) {
 		slog.Debug("request canceled by the caller",
@@ -72,6 +72,12 @@ func upstreamError(c *gin.Context, err error) {
 		fail(c, http.StatusTooManyRequests, "DNSPod rate limit reached, retry later")
 	case dnspod.IsRecordNotFound(err):
 		notFound(c, "record not found")
+	case dnspod.IsGroupNotFound(err):
+		notFound(c, "group not found")
+	case dnspod.IsGroupNameExists(err):
+		fail(c, http.StatusConflict, "group name already exists")
+	case dnspod.IsGroupNameInvalid(err):
+		badRequest(c, "invalid group name")
 	default:
 		slog.Error("DNSPod call failed",
 			"method", c.Request.Method,
@@ -102,6 +108,8 @@ func upstreamMessage(c *gin.Context, err error) string {
 const (
 	CodeNoAccount     = "no_account"
 	CodeDuplicateTask = "duplicate_task"
+	CodeChannelInUse  = "channel_in_use"
+	CodeTemplateInUse = "template_in_use"
 )
 
 type accountError struct {

@@ -3,8 +3,8 @@
 // One registry, not the global default: what a scrape sees is exactly what
 // this package registered, and a test can read it in isolation.
 //
-// Labels are chosen for cardinality: a route pattern (`/api/todos/:id`), never
-// a concrete path. A metric whose labels grow with the data is a metric that
+// Labels are chosen for cardinality: a route pattern (`/api/ddns/tasks/:id`),
+// never a concrete path. A metric whose labels grow with the data is a metric that
 // quietly grows the Prometheus bill until someone notices.
 package metrics
 
@@ -96,8 +96,10 @@ func ObserveRequest(method, route string, status int, elapsed time.Duration) {
 func IncInFlight() { requestsInFlight.Inc() }
 func DecInFlight() { requestsInFlight.Dec() }
 
-// IncAuthRejection counts a refused token by reason: "invalid" for one that
-// did not verify, "rate_limited" for a source that spent its budget.
+// IncAuthRejection counts a refused token by reason: "missing" for a call
+// without a credential, "invalid" for one that did not verify, "disabled" for
+// a key that is known but switched off, and "rate_limited" for a source that
+// spent its budget.
 func IncAuthRejection(reason string) {
 	authRejections.WithLabelValues(reason).Inc()
 }

@@ -1,0 +1,52 @@
+# The fallback pool: sources probed for a family the database has no enabled
+# source for (Settings -> IP pool). The database wins whenever it names one,
+# so this file never outranks what was configured in the UI.
+#
+# This is the deployment's own list - edit it directly, no copy needed. A
+# missing file is fine; a malformed one refuses to start, naming the entry.
+# family: v4 or v6. path: optional dotted JSON path; empty means the response
+# body is the address itself. timeout_sec: optional per-source bound.
+#
+# The Docker image bakes this file in as /ip-pool-defaults.yml; mount over it
+# (or point ipdetect.defaults_file elsewhere) to use another list.
+
+sources:
+  - name: checkip.amazonaws.com
+    url: https://checkip.amazonaws.com
+    family: v4
+  - name: ip.sb
+    url: https://api.ip.sb/ip
+    family: v4
+  - name: v4.ident.me
+    url: https://v4.ident.me
+    family: v4
+  - name: v4.tnedi.me
+    url: https://v4.tnedi.me
+    family: v4
+  - name: ipv4.icanhazip.com
+    url: https://ipv4.icanhazip.com
+    family: v4
+  - name: ipv4.jsonip.com
+    url: https://ipv4.jsonip.com
+    family: v4
+    path: ip
+
+  - name: ipify-v6
+    url: https://api6.ipify.org
+    family: v6
+  - name: 6.ipw.cn
+    url: https://6.ipw.cn
+    family: v6
+  - name: ip.sb-v6
+    url: https://api-ipv6.ip.sb/ip
+    family: v6
+  - name: v6.ident.me
+    url: https://v6.ident.me
+    family: v6
+  - name: ipv6.icanhazip.com
+    url: https://ipv6.icanhazip.com
+    family: v6
+  - name: ipv6.jsonip.com
+    url: https://ipv6.jsonip.com
+    family: v6
+    path: ip

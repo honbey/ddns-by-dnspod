@@ -17,6 +17,8 @@ export interface RecordQuery {
   sub_domain?: string
   record_type?: string
   keyword?: string
+  /** Restricts the listing to one record group; 0 or missing lists them all. */
+  group_id?: number
 }
 
 /**
@@ -46,9 +48,16 @@ export function listRecords(
  */
 export function listAllRecords(
   domain: string,
-  accountId?: number
+  accountId?: number,
+  groupId?: number
 ): Promise<CollectedList<DnsRecord>> {
-  return collectPages((page) => listRecords(domain, { page, page_size: API_PAGE_SIZE }, accountId))
+  return collectPages((page) =>
+    listRecords(
+      domain,
+      { page, page_size: API_PAGE_SIZE, ...(groupId ? { group_id: groupId } : {}) },
+      accountId
+    )
+  )
 }
 
 export function listRecordLines(domain: string, accountId?: number): Promise<Line[]> {
@@ -78,7 +87,19 @@ export interface RecordInput {
   weight?: number
   status?: string
   remark?: string
+  /**
+   * Record group to create into. Existing records are moved through
+   * moveRecordsToGroup, because the provider's modify call carries no group.
+   */
+  group_id?: number
 }
+
+/**
+ * The payload an update takes: the same fields as a create, without the group.
+ * The provider's modify call carries no group, so moving records uses
+ * moveRecordsToGroup instead of this contract.
+ */
+export type RecordUpdateInput = Omit<RecordInput, 'group_id'>
 
 export function createRecord(
   domain: string,
@@ -96,7 +117,7 @@ export function createRecord(
 export function updateRecord(
   domain: string,
   id: number,
-  input: RecordInput,
+  input: RecordUpdateInput,
   accountId?: number
 ): Promise<null> {
   return request<null>({
@@ -156,6 +177,55 @@ export function batchDeleteRecords(
     method: 'post',
     url: `/domains/${encodeURIComponent(domain)}/records/batch-delete`,
     data: { ids },
+    params: accountParam(accountId),
+  })
+}
+
+/** Creates a record group in DNSPod. */
+export function createRecordGroup(domain: string, name: string, accountId?: number): Promise<null> {
+  return request<null>({
+    method: 'post',
+    url: `/domains/${encodeURIComponent(domain)}/groups`,
+    data: { name },
+    params: accountParam(accountId),
+  })
+}
+
+/** Renames a record group; records stay in it. */
+export function renameRecordGroup(
+  domain: string,
+  id: number,
+  name: string,
+  accountId?: number
+): Promise<null> {
+  return request<null>({
+    method: 'put',
+    url: `/domains/${encodeURIComponent(domain)}/groups/${id}`,
+    data: { name },
+    params: accountParam(accountId),
+  })
+}
+
+/** Deletes a record group; its records fall back to the default group. */
+export function deleteRecordGroup(domain: string, id: number, accountId?: number): Promise<null> {
+  return request<null>({
+    method: 'delete',
+    url: `/domains/${encodeURIComponent(domain)}/groups/${id}`,
+    params: accountParam(accountId),
+  })
+}
+
+/** Moves records into one group; group id 0 is the default group. */
+export function moveRecordsToGroup(
+  domain: string,
+  recordIds: number[],
+  groupId: number,
+  accountId?: number
+): Promise<null> {
+  return request<null>({
+    method: 'patch',
+    url: `/domains/${encodeURIComponent(domain)}/records/group`,
+    data: { record_ids: recordIds, group_id: groupId },
     params: accountParam(accountId),
   })
 }

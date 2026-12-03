@@ -71,6 +71,8 @@ frontend/public/config.local.json
 backend/internal/frontend/dist/config.local.json
 # TanStack Router 的构建缓存
 .tanstack/
+# API 参考由 openapi.yml 在构建时生成，不随源码提交
+frontend/public/docs/
 # Playwright 的截图、trace 与报告
 frontend/test-results/
 frontend/playwright-report/
@@ -89,6 +91,8 @@ backend/internal/frontend/dist/*
 !docker-compose.yml
 # 带注释的全量模板，README 让用户复制它，必须入库
 !config.example.yml
+# 兜底 IP 池：数据库没有某族源时使用，镜像也把它作为默认文件
+!ip-pool-defaults.yml
 # CI 门禁是仓库的一部分，不是本地部署配置
 !.github/workflows/*.yml
 # CNB 云开发环境与仓库设置，属于项目配置而非本地部署

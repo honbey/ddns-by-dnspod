@@ -45,6 +45,21 @@ export interface AppConfig {
    * renewed there, so no page offers a button the API would answer 503 for.
    */
   acmeEnabled: boolean
+  /**
+   * Schedule a new certificate gets when it names none.
+   *
+   * The server seeds this from acme.check_hour; the form offers it as the
+   * starting value so the deployment's hour is not repeated and then overridden
+   * by a copy of it in the bundle.
+   */
+  acmeDefaultRenewCron: string
+  /**
+   * The project repository, linked from the sidebar.
+   *
+   * Empty hides the link: a fork or a private deployment has no public home
+   * to point at, and a dead link is worse than none.
+   */
+  repoUrl: string
   oidc: OidcConfig
 }
 
@@ -56,6 +71,8 @@ const DEFAULTS: AppConfig = {
   // server has the last word: it refuses an issuance it has been told not to
   // make whatever this document claims.
   acmeEnabled: true,
+  acmeDefaultRenewCron: '0 3 1 * *',
+  repoUrl: '',
   oidc: {
     issuer: 'https://auth.example.com',
     clientId: 'ddns-by-dnspod',
@@ -156,6 +173,39 @@ export function authRequired(): boolean {
  */
 export function acmeEnabled(): boolean {
   return getConfig().acmeEnabled
+}
+
+/** The schedule the server gives a certificate that names none. */
+export function defaultRenewCron(): string {
+  return getConfig().acmeDefaultRenewCron
+}
+
+/**
+ * Keeps only an http(s) address, dropping anything else.
+ *
+ * The value becomes an href, and a mistyped or hostile config such as
+ * javascript:... would run on click. An empty result hides the link.
+ */
+export function safeRepoUrl(value: string): string {
+  return /^https?:\/\//i.test(value) ? value : ''
+}
+
+/** The project repository, or an empty string when none is configured. */
+export function repoUrl(): string {
+  return safeRepoUrl(getConfig().repoUrl)
+}
+
+/**
+ * The hour that schedule runs at.
+ *
+ * Read out of the expression rather than configured twice: the shortcuts a
+ * certificate form offers are built from it, so they name the same hour the
+ * deployment does. Falls back to 03:00 if the document carries something the
+ * parser cannot read.
+ */
+export function defaultRenewHour(): number {
+  const hour = Number(defaultRenewCron().trim().split(/\s+/)[1])
+  return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 3
 }
 
 /**

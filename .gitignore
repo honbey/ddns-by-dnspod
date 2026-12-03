@@ -71,6 +71,8 @@ frontend/public/config.local.json
 backend/internal/frontend/dist/config.local.json
 # TanStack Router 的构建缓存
 .tanstack/
+# API 参考由 openapi.yml 在构建时生成，不随源码提交
+frontend/public/docs/
 # Playwright 的截图、trace 与报告
 frontend/test-results/
 frontend/playwright-report/

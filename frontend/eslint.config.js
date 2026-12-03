@@ -25,6 +25,9 @@ export default tseslint.config(
     ignores: [
       'dist',
       'node_modules',
+      // Generated API reference: the RapiDoc bundle is a third-party build,
+      // present only after `npm run build:api-docs`.
+      'public/docs/**',
       'src/api-types.gen.ts',
       'src/routeTree.gen.ts',
       'test-results',

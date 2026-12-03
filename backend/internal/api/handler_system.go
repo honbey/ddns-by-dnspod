@@ -72,6 +72,8 @@ func (s *Server) frontendConfig(c *gin.Context) {
 		// The schedule the server gives a certificate that names none, so the
 		// form offers the deployment's own hour instead of a second copy of it.
 		"acmeDefaultRenewCron": s.cfg.ACME.DefaultRenewCron(),
+		// Empty hides the sidebar link: a fork without a public home has none.
+		"repoUrl": s.cfg.Frontend.RepoURL,
 		"oidc": gin.H{
 			"issuer":            s.cfg.OIDC.Issuer,
 			"clientId":          s.cfg.OIDC.ClientID,

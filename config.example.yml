@@ -84,6 +84,8 @@ frontend:
   # For IdPs without a standard logout, e.g. Authelia's /logout?rd={redirectUrl}.
   # Empty hides the "sign out everywhere" entry.
   logout_url_template: "https://auth.example.com/logout?rd={redirectUrl}"
+  # Project repository linked from the sidebar; empty hides the link.
+  repo_url: ""
   scope: "openid profile email groups"
   # Must match the callback registered at the IdP.
   redirect_path: "/auth/callback"

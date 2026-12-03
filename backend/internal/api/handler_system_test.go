@@ -31,7 +31,7 @@ func TestFrontendConfigReportsTheCapabilities(t *testing.T) {
 		t.Fatalf("the answer is wrapped, which the bundle does not expect: %s", rec.Body.String())
 	}
 	for _, key := range []string{
-		"appName", "apiBaseUrl", "authRequired", "acmeEnabled", "acmeDefaultRenewCron", "oidc",
+		"appName", "apiBaseUrl", "authRequired", "acmeEnabled", "acmeDefaultRenewCron", "repoUrl", "oidc",
 	} {
 		if _, ok := body[key]; !ok {
 			t.Fatalf("%q is missing from the answer: %s", key, rec.Body.String())

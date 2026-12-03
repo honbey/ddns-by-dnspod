@@ -80,7 +80,7 @@
 
 ### 裸名变量
 
-前端构建与服务端运行时共用同一批名字, 这 16 个不带 `DDNS_` 前缀:
+前端构建与服务端运行时共用同一批名字, 这 17 个不带 `DDNS_` 前缀:
 
 | 环境变量 | 对应配置 |
 | --- | --- |
@@ -92,6 +92,7 @@
 | `APP_NAME` / `API_BASE_URL` | `frontend.app_name` / `frontend.api_base_url` |
 | `OIDC_SCOPE` / `OIDC_REDIRECT_PATH` | `frontend.scope` / `frontend.redirect_path` |
 | `OIDC_PROVIDER_NAME` / `OIDC_LOGOUT_URL` | `frontend.provider_name` / `frontend.logout_url_template` |
+| `REPO_URL` | `frontend.repo_url` |
 
 ### 特殊变量
 

@@ -170,6 +170,9 @@ type FrontendConfig struct {
 	// RedirectPath is where the provider sends the browser back; it has to match
 	// the callback registered on the client
 	RedirectPath string `mapstructure:"redirect_path"`
+	// RepoURL is the project repository, linked from the sidebar. Empty hides
+	// the link, which is what a fork with no public home wants.
+	RepoURL string `mapstructure:"repo_url"`
 }
 
 // CryptoConfig holds credential encryption settings
@@ -431,6 +434,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("frontend.logout_url_template", "")
 	v.SetDefault("frontend.scope", "openid profile email groups")
 	v.SetDefault("frontend.redirect_path", "/auth/callback")
+	v.SetDefault("frontend.repo_url", "")
 
 	v.SetDefault("crypto.key_file", "data/secret.key")
 
@@ -603,6 +607,7 @@ var bareEnvVars = []struct {
 	{"frontend.redirect_path", "OIDC_REDIRECT_PATH"},
 	{"frontend.provider_name", "OIDC_PROVIDER_NAME"},
 	{"frontend.logout_url_template", "OIDC_LOGOUT_URL"},
+	{"frontend.repo_url", "REPO_URL"},
 }
 
 // Load loads the configuration. An empty path means defaults plus env vars only.

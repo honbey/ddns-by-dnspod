@@ -25,9 +25,10 @@ type entry[T any] struct {
 // DNSPod rate limits the read APIs, and the frontend refreshes domain and record
 // lists on every page visit, so repeated reads are served from here instead.
 type cache[T any] struct {
-	mu    sync.Mutex
-	ttl   time.Duration
-	items map[string]entry[T]
+	mu         sync.Mutex
+	ttl        time.Duration
+	items      map[string]entry[T]
+	generation uint64
 }
 
 func newCache[T any](ttl time.Duration) *cache[T] {
@@ -63,6 +64,35 @@ func (c *cache[T]) get(key string) (T, bool) {
 	e.used = time.Now()
 	c.items[key] = e
 	return e.value, true
+}
+
+// epoch identifies the current generation of the cache. A read that started
+// before an invalidation must not put its older answer back afterwards.
+func (c *cache[T]) epoch() uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
+}
+
+// setIfEpoch stores a value only if no invalidation happened since the read
+// that produced it.
+func (c *cache[T]) setIfEpoch(key string, value T, seen uint64) {
+	if c == nil || c.ttl <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if seen != c.generation {
+		return
+	}
+	now := time.Now()
+	c.items[key] = entry[T]{value: value, expires: now.Add(c.ttl), used: now}
+	if len(c.items) > maxCacheEntries {
+		c.evict(now)
+	}
 }
 
 // set stores a value for the configured TTL, evicting when the cache is full
@@ -116,6 +146,7 @@ func (c *cache[T]) invalidate(prefix string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.generation++
 	if prefix == "" {
 		c.items = make(map[string]entry[T])
 		return
@@ -125,4 +156,16 @@ func (c *cache[T]) invalidate(prefix string) {
 			delete(c.items, k)
 		}
 	}
+}
+
+// invalidateKey drops one cached entry by exact key. The group listing is keyed
+// by the bare domain, so the prefix form would also drop example.com.evil.
+func (c *cache[T]) invalidateKey(key string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.generation++
+	delete(c.items, key)
 }

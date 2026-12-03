@@ -65,6 +65,25 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
   const { setOpenMobile } = useSidebar()
   const { t } = useTranslation()
   const title = t(item.titleKey)
+  // An external item leaves the app, so it is a plain anchor: a router Link
+  // would try to match the URL as a route and there is nothing to be active.
+  if (item.external) {
+    return (
+      <SidebarMenuItem>
+        <SidebarMenuButton asChild tooltip={title} className={NAV_ITEM}>
+          <a
+            href={item.url}
+            target='_blank'
+            rel='noopener noreferrer'
+            onClick={() => setOpenMobile(false)}
+          >
+            {item.icon && <item.icon />}
+            <span>{title}</span>
+          </a>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    )
+  }
   return (
     <SidebarMenuItem>
       <SidebarMenuButton

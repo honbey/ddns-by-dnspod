@@ -1,12 +1,4 @@
-import {
-  BellRing,
-  History,
-  KeyRound,
-  LayoutDashboard,
-  ListChecks,
-  Network,
-  Settings2,
-} from 'lucide-react'
+import { BellRing, History, KeyRound, LayoutDashboard, ListChecks, Network } from 'lucide-react'
 import { AccountIcon, CertificateIcon, DomainIcon } from '@/components/icons/nav-icons'
 import { type SidebarData } from '../types'
 
@@ -14,10 +6,14 @@ import { type SidebarData } from '../types'
  * What is reachable from the sidebar.
  *
  * The first group is the work itself. The second is credentials and API
- * access. The third is a single collapsible "Settings" menu for deployment
- * configuration - notifications and detection sources - which is global and
- * therefore not part of personal settings. Personal settings are not here:
- * the footer user and the profile menu already lead to them.
+ * access. The third is deployment configuration - notifications and detection
+ * sources - which is global and therefore not part of personal settings.
+ * Personal settings are not here: the footer user and the profile menu already
+ * lead to them.
+ *
+ * The groups are told apart by their labels alone; the separators the layout
+ * used to draw between them are gone, because a labelled group already reads
+ * as its own section.
  *
  * The titles are message keys, not text - see `NavGroup` for why the
  * translation has to happen at render.
@@ -54,6 +50,7 @@ export const sidebarData: SidebarData = {
       ],
     },
     {
+      titleKey: 'nav.access',
       items: [
         {
           titleKey: 'nav.accounts',
@@ -68,22 +65,17 @@ export const sidebarData: SidebarData = {
       ],
     },
     {
+      titleKey: 'nav.settingsGroup',
       items: [
         {
-          titleKey: 'nav.settingsGroup',
-          icon: Settings2,
-          items: [
-            {
-              titleKey: 'nav.notifications',
-              url: '/settings/notifications',
-              icon: BellRing,
-            },
-            {
-              titleKey: 'nav.ipPool',
-              url: '/settings/ip-pool',
-              icon: Network,
-            },
-          ],
+          titleKey: 'nav.notifications',
+          url: '/settings/notifications',
+          icon: BellRing,
+        },
+        {
+          titleKey: 'nav.ipPool',
+          url: '/settings/ip-pool',
+          icon: Network,
         },
       ],
     },

@@ -66,6 +66,16 @@ const config = {
     env.ACME_ENABLED === undefined
       ? (defaults.acmeEnabled ?? true)
       : env.ACME_ENABLED !== 'false',
+  // The server derives this from acme.check_hour; a static host has no server
+  // to ask, so the same value has to be baked in here or the SPA keeps its own
+  // default and offers the wrong hour.
+  acmeDefaultRenewCron:
+    env.ACME_DEFAULT_RENEW_CRON ||
+    defaults.acmeDefaultRenewCron ||
+    '0 3 1 * *',
+  // Read by the sidebar link; a static host has no /config.json of its own to
+  // add it to, so it is part of the generated file like every other value.
+  repoUrl: env.REPO_URL || defaults.repoUrl || '',
   oidc: {
     issuer: (env.OIDC_ISSUER || defaults.oidc.issuer).replace(/\/+$/, ''),
     clientId: env.OIDC_CLIENT_ID || defaults.oidc.clientId,

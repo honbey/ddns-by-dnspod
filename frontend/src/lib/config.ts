@@ -53,6 +53,13 @@ export interface AppConfig {
    * by a copy of it in the bundle.
    */
   acmeDefaultRenewCron: string
+  /**
+   * The project repository, linked from the sidebar.
+   *
+   * Empty hides the link: a fork or a private deployment has no public home
+   * to point at, and a dead link is worse than none.
+   */
+  repoUrl: string
   oidc: OidcConfig
 }
 
@@ -65,6 +72,7 @@ const DEFAULTS: AppConfig = {
   // make whatever this document claims.
   acmeEnabled: true,
   acmeDefaultRenewCron: '0 3 1 * *',
+  repoUrl: '',
   oidc: {
     issuer: 'https://auth.example.com',
     clientId: 'ddns-by-dnspod',
@@ -170,6 +178,21 @@ export function acmeEnabled(): boolean {
 /** The schedule the server gives a certificate that names none. */
 export function defaultRenewCron(): string {
   return getConfig().acmeDefaultRenewCron
+}
+
+/**
+ * Keeps only an http(s) address, dropping anything else.
+ *
+ * The value becomes an href, and a mistyped or hostile config such as
+ * javascript:... would run on click. An empty result hides the link.
+ */
+export function safeRepoUrl(value: string): string {
+  return /^https?:\/\//i.test(value) ? value : ''
+}
+
+/** The project repository, or an empty string when none is configured. */
+export function repoUrl(): string {
+  return safeRepoUrl(getConfig().repoUrl)
 }
 
 /**

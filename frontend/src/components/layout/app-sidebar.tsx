@@ -1,6 +1,8 @@
-import { Fragment } from 'react'
+import { useMemo } from 'react'
+import { Braces, Code2 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { displayName } from '@/lib/auth'
+import { repoUrl } from '@/lib/config'
 import { useLayout } from '@/context/layout-provider'
 import {
   Sidebar,
@@ -9,15 +11,38 @@ import {
   SidebarHeader,
   SidebarRail,
 } from '@/components/ui/sidebar'
-import { Separator } from '@/components/ui/separator'
 import { AppBrand } from './app-brand'
 import { sidebarData } from './data/sidebar-data'
 import { NavGroup } from './nav-group'
 import { NavUser } from './nav-user'
+import { type NavGroup as NavGroupData, type NavLink } from './types'
 
 export function AppSidebar() {
   const { collapsible, variant } = useLayout()
   const user = useAuthStore((state) => state.auth.user)
+  const repository = repoUrl()
+  // The reference ships with the binary, so it is always offered; the source
+  // link comes from the runtime configuration and is left out when empty. Both
+  // are plain files outside the router, hence the external flag.
+  const groups = useMemo<NavGroupData[]>(() => {
+    const items: NavLink[] = [
+      {
+        titleKey: 'nav.apiDocs',
+        url: '/docs/api/reference.html',
+        icon: Braces,
+        external: true,
+      },
+    ]
+    if (repository) {
+      items.push({
+        titleKey: 'nav.repo',
+        url: repository,
+        icon: Code2,
+        external: true,
+      })
+    }
+    return [...sidebarData.navGroups, { titleKey: 'nav.other', items }]
+  }, [repository])
 
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
@@ -25,17 +50,8 @@ export function AppSidebar() {
         <AppBrand />
       </SidebarHeader>
       <SidebarContent className='gap-1'>
-        {sidebarData.navGroups.map((group, index) => (
-          <Fragment key={group.titleKey ?? group.items[0]?.titleKey ?? 'group'}>
-            {index > 0 ? (
-              // Same horizontal inset as SidebarGroup's p-2, so the line spans
-              // exactly the width of the menu buttons' rounded highlight.
-              <div className='px-2'>
-                <Separator className='my-1 bg-sidebar-border' />
-              </div>
-            ) : null}
-            <NavGroup {...group} />
-          </Fragment>
+        {groups.map((group) => (
+          <NavGroup key={group.titleKey ?? group.items[0]?.titleKey ?? 'group'} {...group} />
         ))}
       </SidebarContent>
       <SidebarFooter>

@@ -16,6 +16,8 @@ type BaseNavItem = {
 type NavLink = BaseNavItem & {
   url: LinkProps['to'] | (string & {})
   items?: never
+  /** An absolute URL opened in a new tab instead of an in-app route. */
+  external?: boolean
 }
 
 type NavCollapsible = BaseNavItem & {

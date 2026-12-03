@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   type SortingState,
   type VisibilityState,
@@ -53,6 +53,9 @@ type RecordsTableProps = {
   onGroupChange: (groupId: number) => void
   actions: RecordRowActions
   onBulkDelete: (records: DnsRecord[]) => void
+  onBulkMove: (ids: number[], groupId: number) => void
+  movePending: boolean
+  selectionResetToken: number
 }
 
 const ALL_GROUPS = '0'
@@ -65,8 +68,12 @@ export function RecordsTable({
   onGroupChange,
   actions,
   onBulkDelete,
+  onBulkMove,
+  movePending,
+  selectionResetToken,
 }: RecordsTableProps) {
   const [rowSelection, setRowSelection] = useState({})
+  useEffect(() => setRowSelection({}), [selectionResetToken])
   const [sorting, setSorting] = useState<SortingState>([{ id: 'sub_domain', desc: false }])
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
   const [globalFilter, setGlobalFilter] = useState('')
@@ -150,6 +157,29 @@ export function RecordsTable({
         footer={<DataTablePagination table={table} className='mt-auto' />}
       />
       <DataTableBulkActions table={table} entityName={t('entity.record')}>
+        {/* One-shot action: the value never sticks, so the placeholder stays. */}
+        <Select
+          value=''
+          onValueChange={(value) => {
+            onBulkMove(
+              selectedRows.map((row) => row.original.record_id),
+              Number(value)
+            )
+          }}
+          disabled={movePending}
+        >
+          <SelectTrigger className='h-8 w-40' aria-label={t('records.moveToGroup')}>
+            <SelectValue placeholder={t('records.moveToGroup')} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value='0'>{t('records.groupDefault')}</SelectItem>
+            {groups.map((group) => (
+              <SelectItem key={group.id} value={String(group.id)}>
+                {group.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Button
           variant='destructive'
           size='sm'

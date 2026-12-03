@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearch } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileText, Layers } from 'lucide-react'
+import { FileText, Folder, Layers } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import {
@@ -11,6 +11,7 @@ import {
   deleteRecord,
   listAllRecords,
   listRecordGroups,
+  moveRecordsToGroup,
   setRecordStatus,
   type RecordInput,
   updateRecord,
@@ -38,6 +39,7 @@ import { PageHeading } from '@/components/layout/page-heading'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { GroupDialog } from './components/group-dialog'
 import { BatchDialog, RecordDialog } from './components/record-dialog'
 import { type RecordRowActions } from './components/records-columns'
 import { RecordsTable } from './components/records-table'
@@ -70,8 +72,8 @@ export function Records() {
   const groupsQuery = useQuery({
     queryKey: ['record-groups', domain, accountId],
     queryFn: () => listRecordGroups(domain, accountId),
-    // Groups are created in the DNSPod console; a tab switch is not a reason to
-    // ask again, and the answer barely changes within a visit.
+    // Local writes invalidate this query; a tab switch is not a reason to ask
+    // again, and console-side changes appear within five minutes.
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   })
@@ -82,14 +84,23 @@ export function Records() {
   const [editing, setEditing] = useState<DnsRecord | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [batchOpen, setBatchOpen] = useState(false)
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false)
+  const [moveTarget, setMoveTarget] = useState<{ ids: number[]; groupId: number } | null>(null)
+  const [selectionResetToken, setSelectionResetToken] = useState(0)
   const [removing, setRemoving] = useState<DnsRecord[] | null>(null)
 
   const records = recordsQuery.data?.items ?? []
   const total = recordsQuery.data?.total ?? 0
+  // The provider's default group carries id 0 and must not appear as a second
+  // "all groups" option or be editable.
+  const groups = (groupsQuery.data ?? []).filter(
+    (group) => group.id !== 0 && group.type !== 'system'
+  )
 
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['records', domain] }),
+      queryClient.invalidateQueries({ queryKey: ['record-groups', domain] }),
       queryClient.invalidateQueries({ queryKey: ['domains'] }),
     ])
   }
@@ -115,6 +126,19 @@ export function Records() {
     },
   })
 
+  const { mutateAsync: moveToGroup, isPending: movingToGroup } = useMutation({
+    mutationFn: ({ ids, groupId }: { ids: number[]; groupId: number }) =>
+      moveRecordsToGroup(domain, ids, groupId, accountId),
+    onSuccess: (_result, variables) => {
+      setMoveTarget(null)
+      setSelectionResetToken((value) => value + 1)
+      toast.success(t('records.recordsMoved', { count: variables.ids.length }))
+      // A failed background refetch must not turn a completed move into an error.
+      void invalidate().catch(() => undefined)
+    },
+    onError: (error: unknown) => handleServerError(error),
+  })
+
   const { mutateAsync: removeSelected, isPending: removingPending } = useMutation({
     mutationFn: async (selected: DnsRecord[]) => {
       if (selected.length === 1) {
@@ -133,6 +157,7 @@ export function Records() {
       return { deleted: result.deleted, failed: result.failed?.length ?? 0 }
     },
     onSuccess: ({ deleted, failed }) => {
+      if ((deleted ?? 0) > 0) setSelectionResetToken((value) => value + 1)
       if (failed === 0) toast.success(t('records.removed'))
       else if (deleted === 0) toast.error(t('common.removeFailed'))
       else toast.warning(t('common.removedPartial', { deleted, failed }))
@@ -203,6 +228,10 @@ export function Records() {
           }
           actions={
             <>
+              <Button size='sm' variant='outline' onClick={() => setGroupDialogOpen(true)}>
+                <Folder className='size-4' />
+                {t('records.manageGroups')}
+              </Button>
               <Button size='sm' variant='outline' onClick={() => setBatchOpen(true)}>
                 <Layers className='size-4' />
                 {t('records.addToDdns')}
@@ -227,7 +256,7 @@ export function Records() {
           <RecordsTable
             data={records}
             loading={recordsQuery.isPending}
-            groups={groupsQuery.data ?? []}
+            groups={groups}
             groupId={groupId}
             onGroupChange={setGroupId}
             actions={actions}
@@ -246,6 +275,17 @@ export function Records() {
               }
               setRemoving(selected)
             }}
+            onBulkMove={(ids, targetGroupId) => {
+              if (!fitsOneBatch(ids.length)) {
+                toast.error(
+                  t('records.batchTooLarge', { max: MAX_BATCH_ITEMS, selected: ids.length })
+                )
+                return
+              }
+              setMoveTarget({ ids, groupId: targetGroupId })
+            }}
+            movePending={movingToGroup}
+            selectionResetToken={selectionResetToken}
           />
         )}
       </Main>
@@ -254,12 +294,24 @@ export function Records() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         domain={domain}
-        groups={groupsQuery.data ?? []}
+        groups={groups}
         accountId={accountId}
         record={editing}
         saving={saving}
         onSubmit={async (input) => {
           await save(input).catch(swallowReportedError)
+        }}
+      />
+
+      <GroupDialog
+        open={groupDialogOpen}
+        onOpenChange={setGroupDialogOpen}
+        domain={domain}
+        accountId={accountId}
+        groups={groups}
+        onChanged={invalidate}
+        onDeleted={(id) => {
+          if (groupId === id) setGroupId(0)
         }}
       />
 
@@ -269,6 +321,19 @@ export function Records() {
         saving={creatingMany}
         onSubmit={(items) => {
           createMany(items)
+        }}
+      />
+
+      <ConfirmDialog
+        open={moveTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setMoveTarget(null)
+        }}
+        title={t('records.moveToGroupConfirm', { count: moveTarget?.ids.length ?? 0 })}
+        desc={t('records.moveToGroupDescription')}
+        isLoading={movingToGroup}
+        handleConfirm={() => {
+          if (moveTarget) void moveToGroup(moveTarget).catch(swallowReportedError)
         }}
       />
 

@@ -111,8 +111,8 @@ function valuesFor(record: DnsRecord | null): FormValues {
     weight: record.weight || 0,
     status: record.status === 'DISABLE' ? 'DISABLE' : 'ENABLE',
     remark: record.remark,
-    // The listing cannot report a record's group, so an edit has none to show -
-    // and the provider's modify call has no field for one either.
+    // The listing cannot report a record's group, so an edit has none to show.
+    // Moving an existing record uses the bulk group action, not this form.
     group_id: 0,
   }
 }
@@ -426,9 +426,8 @@ export function RecordDialog({
                 )}
               />
 
-              {/* Only while creating: a record cannot be moved between groups
-                  after it exists, so offering the field on an edit would be a
-                  setting that silently does nothing. */}
+              {/* Only while creating: edits use the bulk group action instead,
+                  because the provider's modify call has no group field. */}
               {record ? null : (
                 <FormField
                   control={form.control}

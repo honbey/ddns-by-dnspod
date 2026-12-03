@@ -60,6 +60,10 @@ type Manager struct {
 	// one run per task: the schedule and the button can both ask at once.
 	mu      sync.Mutex
 	running map[uint]struct{}
+	// cancels holds the run context of each in-flight issuance, so deleting
+	// the certificate can stop the run instead of letting it spend the rest
+	// of its budget signing for a row that no longer exists.
+	cancels map[uint]context.CancelFunc
 
 	// accountMu guards the account key, which is read and written back as one
 	// row: two issuances at once would otherwise each write a key of their own
@@ -87,6 +91,7 @@ func NewManager(st *store.Store, cfg config.ACMEConfig, dnspodCfg config.DNSPodC
 		dnspod:  dnspodCfg,
 		sender:  sender,
 		running: make(map[uint]struct{}),
+		cancels: make(map[uint]context.CancelFunc),
 		slots:   make(chan struct{}, maxConcurrentIssuances),
 	}
 }
@@ -130,6 +135,11 @@ func (m *Manager) Start(id uint) error {
 	// for a run reads RUNNING back rather than the status of the run before it.
 	m.setStatus(id, model.CertStatusRUNNING, "issuing")
 
+	runCtx, cancel := context.WithCancel(context.Background())
+	m.mu.Lock()
+	m.cancels[id] = cancel
+	m.mu.Unlock()
+
 	// Counted here rather than inside the goroutine: shutdown waits on this
 	// counter, and a run that has not started yet is still a run it has to know
 	// about.
@@ -138,7 +148,7 @@ func (m *Manager) Start(id uint) error {
 		defer m.inflight.Done()
 		defer m.finish(id)
 		defer m.recoverIssuance(&cert)
-		m.run(&cert)
+		m.run(&cert, runCtx)
 	}()
 	return nil
 }
@@ -319,8 +329,10 @@ func (m *Manager) AdoptLegacyAutoRenew() error {
 	return nil
 }
 
-// run performs one issuance and records what came of it.
-func (m *Manager) run(cert *model.Certificate) {
+// run performs one issuance and records what came of it. parent is the run's
+// own context: it is cancelled when the certificate is deleted mid-flight, so
+// a run does not keep spending its budget on a row that no longer exists.
+func (m *Manager) run(cert *model.Certificate, parent context.Context) {
 	// The row is read again rather than trusting the caller's snapshot: a
 	// deletion that commits between Start and this read would otherwise leave
 	// the run signing for, and writing status into, a certificate that is gone.
@@ -338,7 +350,7 @@ func (m *Manager) run(cert *model.Certificate) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(m.cfg.Timeout)*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(m.cfg.Timeout)*time.Second)
 	defer cancel()
 
 	status, message, announce := m.issuance(ctx, cert, names)
@@ -462,6 +474,16 @@ func (m *Manager) writeFailure(cert *model.Certificate, reason string) {
 // notify pushes a message through the channels bound to this certificate, or
 // through the deployment defaults when it has no bindings of its own.
 func (m *Manager) notify(cert *model.Certificate, names []string, status, message string) {
+	// A run cancelled by a delete must not announce: the row is gone, and a
+	// failure message about a certificate nobody can see or renew is noise.
+	var exists int64
+	if err := m.store.DB().Model(&model.Certificate{}).Where("id = ?", cert.ID).
+		Count(&exists).Error; err == nil && exists == 0 {
+		slog.Info("skipping the announcement of a deleted certificate",
+			"certificate", cert.ID, "name", cert.Name)
+		return
+	}
+
 	title := "Certificate issued"
 	if status == model.CertStatusFAIL {
 		title = "Certificate renewal failed"
@@ -525,10 +547,27 @@ func (m *Manager) Running(id uint) bool {
 	return ok
 }
 
+// Stop cancels the in-flight issuance of a certificate, if any. Called after
+// a successful delete, so a run that has already passed its row check stops
+// at the next context check instead of writing DNS records, files and
+// announcements for a certificate that is gone.
+func (m *Manager) Stop(id uint) {
+	m.mu.Lock()
+	cancel, ok := m.cancels[id]
+	m.mu.Unlock()
+	if ok {
+		cancel()
+	}
+}
+
 // finish releases the in-flight mark of a certificate.
 func (m *Manager) finish(id uint) {
 	m.mu.Lock()
 	delete(m.running, id)
+	if cancel, ok := m.cancels[id]; ok {
+		cancel()
+		delete(m.cancels, id)
+	}
 	m.mu.Unlock()
 }
 
@@ -572,9 +611,7 @@ func (m *Manager) accountKey() (crypto.Signer, error) {
 	}
 }
 
-// accountEntry is one directory's account as the settings row stores it. The
-// key is the account at the CA, so it is encrypted like every other credential
-// here.
+// accountEntry is one directory's account as the settings row stores it.
 type accountEntry struct {
 	Key        string `json:"key"`
 	KeyHint    string `json:"key_hint"`

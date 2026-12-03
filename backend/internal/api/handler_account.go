@@ -14,7 +14,9 @@ import (
 )
 
 // isUniqueViolation reports whether an error is a unique index rejecting a
-// duplicate. GORM translates driver errors into sentinels for the store.
+// duplicate. It requires store.New to keep TranslateError on: without it the
+// sentinel never materialises and this check silently stops matching, so the
+// two changes travel together.
 func isUniqueViolation(err error) bool {
 	return errors.Is(err, gorm.ErrDuplicatedKey)
 }
@@ -207,9 +209,7 @@ func (s *Server) deleteAccount(c *gin.Context) {
 		if res.Error != nil {
 			return res.Error
 		}
-		// GORM reports no error when the row is already gone, so the affected
-		// row count is what tells us whether the account survived the reference
-		// check
+		// A zero row count is how GORM reports a row that is already gone.
 		if res.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}

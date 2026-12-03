@@ -26,6 +26,11 @@ export function formatDuration(sec?: number | null): string {
   return h ? `${d}d ${h}h` : `${d}d`
 }
 
+/** Account name from a lookup map, falling back to its numeric id. */
+export function accountLabel(names: Map<number, string>, id?: number): string {
+  return id == null ? '-' : (names.get(id) ?? `#${id}`)
+}
+
 /** Date and time of a timestamp, in the viewer's locale. */
 export function formatTime(value?: string | null): string {
   if (!value) return '-'

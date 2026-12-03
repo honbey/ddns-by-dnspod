@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
 import { type DDNSTask } from '@/lib/types'
 import { describeCron } from '@/lib/cron'
-import { formatDuration } from '@/lib/format'
+import { accountLabel, formatDuration } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -69,14 +69,14 @@ export function useTasksColumns(
     },
     {
       id: 'account',
-      accessorFn: (task) => accountNames.get(task.account_id) ?? `#${task.account_id}`,
+      accessorFn: (task) => accountLabel(accountNames, task.account_id),
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.account')} />,
       cell: ({ row }) => (
         <span
           className='text-muted-foreground block truncate text-sm'
-          title={accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
+          title={accountLabel(accountNames, row.original.account_id)}
         >
-          {accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
+          {accountLabel(accountNames, row.original.account_id)}
         </span>
       ),
     },

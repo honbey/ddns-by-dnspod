@@ -109,7 +109,7 @@ export function DefaultsPanel() {
           disabled={saving || invalid || failed || defaultsQuery.isPending}
           onClick={() => void save(rows).catch(swallowReportedError)}
         >
-          {t('common.saveChanges')}
+          {t('common.save')}
         </Button>
       </TabActions>
 

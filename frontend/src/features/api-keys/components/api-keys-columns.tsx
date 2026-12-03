@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { API_KEY_ANY_DOMAIN } from '@/features/api-keys/api'
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { type APIKey } from '@/lib/types'
-import { formatTime } from '@/lib/format'
+import { accountLabel, formatTime } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -72,10 +72,10 @@ export function useApiKeysColumns(
     },
     {
       id: 'account_id',
-      accessorFn: (key) => accountNames.get(key.account_id) ?? `#${key.account_id}`,
+      accessorFn: (key) => accountLabel(accountNames, key.account_id),
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.account')} />,
       cell: ({ row }) => {
-        const account = accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`
+        const account = accountLabel(accountNames, row.original.account_id)
         return (
           <span className='text-muted-foreground block truncate text-sm' title={account}>
             {account}

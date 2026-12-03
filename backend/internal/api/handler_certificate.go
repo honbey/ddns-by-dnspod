@@ -417,6 +417,11 @@ func (s *Server) deleteCertificate(c *gin.Context) {
 	if id == 0 {
 		return
 	}
+	// Best effort on purpose: Start can still win the race between this check
+	// and the transaction below. That window is closed in two layers - run()
+	// re-reads the row and aborts when it is gone, and the successful delete
+	// below cancels the in-flight run, so a deleted certificate never keeps
+	// an issuance writing behind the API's back.
 	if s.acme != nil && s.acme.Running(id) {
 		fail(c, http.StatusConflict, "a certificate being issued cannot be deleted")
 		return
@@ -440,6 +445,11 @@ func (s *Server) deleteCertificate(c *gin.Context) {
 	if !deleted {
 		notFound(c, "certificate not found")
 		return
+	}
+	// Stop a run that slipped past the check above: it aborts at the next
+	// context check instead of spending its budget on the deleted row.
+	if s.acme != nil {
+		s.acme.Stop(id)
 	}
 	slog.Info("certificate deleted, its files were left on disk", "certificate", id,
 		"caller", middleware.CurrentUser(c), "rid", middleware.RequestIDFrom(c))

@@ -192,8 +192,7 @@ func countStatus(rows []*Result, status string) int {
 // single listing back into one call per record.
 //
 // What one pass changed is announced once, at the end (see notifyRun): a host
-// whose address moved takes every record with it, and one alert per record is
-// how a person learns to ignore alerts.
+// whose address moved takes every record with it.
 func (e *Executor) RunGroup(ctx context.Context, tasks []*model.DDNSTask) []*Result {
 	results := e.runGroup(ctx, tasks)
 	e.notifyRun(results)
@@ -283,7 +282,7 @@ func (e *Executor) runGroup(ctx context.Context, tasks []*model.DDNSTask) []*Res
 	// tracked separately from the per-task history. It is recorded before the
 	// DNS update: a failed update still leaves the egress address changed.
 	if err := e.store.RecordPublicIPHistory(family.Key(), ip, time.Now()); err != nil {
-		slog.Error("could not read the recorded public address", "family", family.Key(), "error", err)
+		slog.Error("could not record the public address history", "family", family.Key(), "error", err)
 		metrics.IncPublicIPChangeError()
 	}
 
@@ -424,9 +423,10 @@ func groupByRecordTypeAndLine(members []int, tasks []*model.DDNSTask) [][]int {
 // applyHost compares one host's record against the detected address and updates
 // it when they differ. Task state and history are written later, once per task.
 //
-// Key design: every run trusts the real record value on DNSPod instead of a local cache,
-// so behaviour stays correct even if the local database is wiped or records are edited in the console.
-// The old Python version relied on a local last_ip and misbehaved once that state was lost.
+// Every run trusts the real record value on DNSPod instead of a local cache, so
+// behaviour stays correct even if the local database is wiped or records are
+// edited in the console. The old Python version relied on a local last_ip and
+// misbehaved once that state was lost.
 func (e *Executor) applyHost(ctx context.Context, cli *dnspod.Client, task *model.DDNSTask, host, ip string, rec *dnspod.Record) *Result {
 	result := &Result{
 		TaskID:     task.ID,
@@ -439,7 +439,7 @@ func (e *Executor) applyHost(ctx context.Context, cli *dnspod.Client, task *mode
 		attempted:  true,
 	}
 
-	// IP unchanged: no history, so the table is not flooded
+	// IP unchanged: nothing to record
 	if rec.Value == ip {
 		result.Result = model.StatusSKIP
 		result.Message = fmt.Sprintf("IP unchanged (%s)", ip)

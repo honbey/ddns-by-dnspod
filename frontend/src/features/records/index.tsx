@@ -16,6 +16,7 @@ import {
   updateRecord,
 } from '@/features/records/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { finishRemoval } from '@/lib/dialogs'
 import { swallowReportedError } from '@/lib/query-client'
 import { fitsOneBatch, MAX_BATCH_ITEMS } from '@/lib/limits'
 import { type DnsRecord } from '@/lib/types'
@@ -131,17 +132,12 @@ export function Records() {
       // that lost three of five did not "remove" them.
       return { deleted: result.deleted, failed: result.failed?.length ?? 0 }
     },
-    onSuccess: ({ deleted, failed }) =>
-      toast.success(
-        failed ? t('records.removedPartial', { deleted, failed }) : t('records.removed')
-      ),
-    onSettled: async () => {
-      // Runs on failure too: a failure after part of the work has gone through
-      // still leaves the list stale, and a dialog that only closes on success
-      // would sit open over a table the server no longer agrees with.
-      await invalidate()
-      setRemoving(null)
+    onSuccess: ({ deleted, failed }) => {
+      if (failed === 0) toast.success(t('records.removed'))
+      else if (deleted === 0) toast.error(t('common.removeFailed'))
+      else toast.warning(t('common.removedPartial', { deleted, failed }))
     },
+    onSettled: () => finishRemoval(invalidate, () => setRemoving(null)),
   })
 
   const { mutate: createMany, isPending: creatingMany } = useMutation({
@@ -154,7 +150,7 @@ export function Records() {
       toast.success(
         failed
           ? t('records.createdPartial', { done, failed })
-          : t(done === 1 ? 'records.createdOne' : 'records.created', { count: done })
+          : t('records.created', { count: done })
       )
     },
     onError: (error) => handleServerError(error, t('records.createFailed')),
@@ -184,8 +180,6 @@ export function Records() {
         <PageHeading
           title={domain}
           subtitle={
-            // One line under the title, as the file browser has it: where this
-            // page sits, and how much the domain is holding.
             <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
               <Breadcrumb>
                 <BreadcrumbList>
@@ -203,9 +197,7 @@ export function Records() {
               <span className='text-xs text-muted-foreground'>
                 {records.length < total
                   ? t('common.showingFirst', { shown: records.length, total })
-                  : total === 1
-                    ? t('records.countOne')
-                    : t('records.count', { total })}
+                  : t('records.count', { count: total })}
               </span>
             </div>
           }

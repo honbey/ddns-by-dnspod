@@ -163,8 +163,6 @@ func (s *Server) importTasksFromGroup(c *gin.Context) {
 		badRequest(c, err.Error())
 		return
 	}
-	// parseAccountID already pins the account to the key that authenticated the
-	// call, so resolveAccount cannot hand back a different one
 	cli, err := s.clientFor(account.ID)
 	if err != nil {
 		credentialError(c, err)
@@ -371,7 +369,6 @@ func (s *Server) taskView(task *model.DDNSTask) (taskView, error) {
 	return views[0], nil
 }
 
-// getTask returns a single task
 func (s *Server) getTask(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
@@ -390,7 +387,6 @@ func (s *Server) getTask(c *gin.Context) {
 	ok(c, view)
 }
 
-// createTask creates a task
 func (s *Server) createTask(c *gin.Context) {
 	var input taskInput
 	if !bindJSON(c, &input) {
@@ -499,7 +495,6 @@ func (s *Server) createTask(c *gin.Context) {
 	created(c, view)
 }
 
-// updateTask updates a task
 func (s *Server) updateTask(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
@@ -635,7 +630,6 @@ func (s *Server) updateTask(c *gin.Context) {
 	ok(c, view)
 }
 
-// deleteTask deletes a task
 func (s *Server) deleteTask(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
@@ -695,7 +689,6 @@ func (s *Server) runTask(c *gin.Context) {
 	ok(c, result)
 }
 
-// reloadScheduler reloads the schedule
 func (s *Server) reloadScheduler(c *gin.Context) {
 	if err := s.scheduler.Reload(); err != nil {
 		serverError(c, err)

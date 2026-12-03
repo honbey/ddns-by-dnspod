@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
 import { describeCron } from '@/lib/cron'
 import { type Certificate } from '@/lib/types'
-import { formatTime } from '@/lib/format'
+import { accountLabel, formatTime } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -65,14 +65,14 @@ export function useCertificatesColumns(
     },
     {
       id: 'account_id',
-      accessorFn: (cert) => accountNames.get(cert.account_id) ?? `#${cert.account_id}`,
+      accessorFn: (cert) => accountLabel(accountNames, cert.account_id),
       header: ({ column }) => <DataTableColumnHeader column={column} title={t('ui.account')} />,
       cell: ({ row }) => (
         <span
           className='text-muted-foreground block truncate text-sm'
-          title={accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
+          title={accountLabel(accountNames, row.original.account_id)}
         >
-          {accountNames.get(row.original.account_id) ?? `#${row.original.account_id}`}
+          {accountLabel(accountNames, row.original.account_id)}
         </span>
       ),
       meta: { className: 'w-32' },

@@ -64,7 +64,7 @@ export function CertificatesTable({
   const resultOptions: FacetedOption[] = [
     { label: t('common.resultOk'), value: 'OK' },
     { label: t('common.resultFail'), value: 'FAIL' },
-    { label: t('certificates.running'), value: 'RUNNING' },
+    { label: t('common.statusRunning'), value: 'RUNNING' },
   ]
   const table = useReactTable({
     data,

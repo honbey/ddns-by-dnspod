@@ -73,7 +73,6 @@ type flight struct {
 	err  error
 }
 
-// New builds a detector
 func New(v4, v6 []string, timeoutSec int) *Detector {
 	return NewWithJSON(v4, v6, nil, nil, timeoutSec)
 }

@@ -4,6 +4,7 @@ import { Network } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { handleServerError } from '@/lib/handle-server-error'
+import { submitAndKeepOpen } from '@/lib/dialogs'
 import { swallowReportedError } from '@/lib/query-client'
 import { type IPSource, type IPSourceInput } from '@/lib/types'
 import { Header } from '@/components/layout/header'
@@ -154,7 +155,7 @@ export function SettingsIPPool() {
                 setDialogOpen(true)
               }}
             >
-              <AddIcon icon={Network} />
+              <AddIcon icon={Network} plusPosition='top-left' />
               {t('ipPool.add')}
             </Button>
           }
@@ -177,13 +178,7 @@ export function SettingsIPPool() {
         onOpenChange={setDialogOpen}
         source={editing}
         saving={saving}
-        onSubmit={async (input) => {
-          try {
-            await save({ id: editing?.id, input })
-          } catch {
-            // Keep the dialog open so what was typed can be retried.
-          }
-        }}
+        onSubmit={(input) => submitAndKeepOpen(() => save({ id: editing?.id, input }))}
       />
 
       <ConfirmDialog

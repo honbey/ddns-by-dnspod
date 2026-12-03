@@ -711,13 +711,12 @@ func (c *Client) SetRecordStatus(domain string, recordID uint64, enable bool) er
 	return nil
 }
 
-// IsRateLimited reports whether an error comes from the DNSPod rate limiter.
+// IsRateLimited reports whether the provider refused the call for sending too
+// many requests.
 //
 // The Chinese markers are not leftovers: the upstream answers in Chinese
 // (X-TC-Language defaults to zh-CN in the SDK), so they have to stay in that
 // language for the match to keep working.
-// IsRateLimited reports whether the provider refused the call for sending too
-// many requests.
 //
 // The typed error carries the provider's own verdict: RequestLimitExceeded is
 // the code the API returns for a rate limit, and it is read from the error's

@@ -15,15 +15,22 @@ import (
 	"ddns-by-dnspod/internal/notify"
 )
 
-// notifyBindingsError keeps a storage failure out of the response body while
-// still returning the caller's own validation errors verbatim.
+// errChannelConfigInternal marks failures that say something about the server,
+// not about the channel config the caller sent.
+var errChannelConfigInternal = errors.New("could not prepare channel configuration")
+
+// notifyBindingsError answers the caller's own validation errors verbatim
+// and keeps everything else out of the response body: validation is the
+// whitelist, so a storage failure that resolve grows some day fails closed
+// into a generic 500 instead of leaking err.Error().
 func notifyBindingsError(c *gin.Context, err error) {
-	if errors.Is(err, notify.ErrResolveFailed) {
-		slog.Error("could not resolve notification bindings", "error", err)
-		badRequest(c, "notification bindings could not be resolved")
+	var invalid *notify.ValidationError
+	if errors.As(err, &invalid) {
+		badRequest(c, invalid.Error())
 		return
 	}
-	badRequest(c, err.Error())
+	slog.Error("could not resolve notification bindings", "error", err)
+	serverError(c, err)
 }
 
 // channelInput is the payload for creating or updating a channel. Config
@@ -67,7 +74,6 @@ func (s *Server) listChannels(c *gin.Context) {
 	paged(c, channels, total, params)
 }
 
-// createChannel creates a channel
 func (s *Server) createChannel(c *gin.Context) {
 	var input channelInput
 	if !bindJSON(c, &input) {
@@ -82,10 +88,14 @@ func (s *Server) createChannel(c *gin.Context) {
 		return
 	}
 
-	// No previous config to carry a password over from on creation
+	// On create there is no stored config to carry a password over from.
 	storedConfig, err := s.mergeChannelConfig(input.Type, "", input.Config)
 	if err != nil {
-		badRequest(c, err.Error())
+		if errors.Is(err, errChannelConfigInternal) {
+			serverError(c, err)
+		} else {
+			badRequest(c, err.Error())
+		}
 		return
 	}
 
@@ -110,7 +120,6 @@ func (s *Server) createChannel(c *gin.Context) {
 	created(c, maskedChannel(ch))
 }
 
-// updateChannel updates a channel
 func (s *Server) updateChannel(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
@@ -153,7 +162,11 @@ func (s *Server) updateChannel(c *gin.Context) {
 	if len(input.Config) > 0 {
 		storedConfig, err := s.mergeChannelConfig(ch.Type, ch.Config, input.Config)
 		if err != nil {
-			badRequest(c, err.Error())
+			if errors.Is(err, errChannelConfigInternal) {
+				serverError(c, err)
+			} else {
+				badRequest(c, err.Error())
+			}
 			return
 		}
 		ch.Config = storedConfig
@@ -166,7 +179,6 @@ func (s *Server) updateChannel(c *gin.Context) {
 	ok(c, maskedChannel(ch))
 }
 
-// deleteChannel deletes a channel
 func (s *Server) deleteChannel(c *gin.Context) {
 	id := parseID(c)
 	if id == 0 {
@@ -192,8 +204,7 @@ func (s *Server) deleteChannel(c *gin.Context) {
 		serverError(c, tx.Error)
 		return
 	}
-	// GORM reports no error when the row is already gone, so the affected row
-	// count is what tells us whether the channel ever existed
+	// A zero row count is how GORM reports a row that is already gone.
 	if tx.RowsAffected == 0 {
 		notFound(c, "channel not found")
 		return
@@ -358,7 +369,7 @@ func (s *Server) mergeChannelConfig(chType, oldRaw string, newRaw json.RawMessag
 		default:
 			encrypted, err := s.store.Encryptor().Encrypt(password)
 			if err != nil {
-				return "", err
+				return "", fmt.Errorf("%w: encrypt ntfy password: %w", errChannelConfigInternal, err)
 			}
 			incoming["password"] = encrypted
 		}
@@ -366,7 +377,7 @@ func (s *Server) mergeChannelConfig(chType, oldRaw string, newRaw json.RawMessag
 
 	encoded, err := json.Marshal(incoming)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: encode channel config: %w", errChannelConfigInternal, err)
 	}
 	return string(encoded), nil
 }

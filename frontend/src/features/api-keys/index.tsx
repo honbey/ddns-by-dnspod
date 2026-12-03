@@ -12,6 +12,8 @@ import {
   updateAPIKey,
 } from '@/features/api-keys/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { finishRemoval } from '@/lib/dialogs'
+import { BULK_ACTION_CONCURRENCY, deleteBounded, mapBounded } from '@/lib/lists'
 import { swallowReportedError } from '@/lib/query-client'
 import { type APIKey } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -86,14 +88,20 @@ export function APIKeys() {
 
   const { mutateAsync: remove, isPending: removingPending } = useMutation({
     mutationFn: async (selected: APIKey[]) => {
-      for (const apiKey of selected) await deleteAPIKey(apiKey.id)
+      return deleteBounded(selected, (apiKey) => deleteAPIKey(apiKey.id))
     },
-    onSuccess: () => toast.success(t('apiKeys.deleted')),
-    onSettled: async () => {
-      // Runs on failure too; see removeSelected in records for the reasoning.
-      await invalidate()
-      setRemoving(null)
+    onSuccess: ({ deleted, failed, firstError }) => {
+      if (deleted === 0 && failed === 0) return
+      if (failed === 0) toast.success(t('apiKeys.deleted'))
+      else if (deleted === 0) {
+        if (firstError) handleServerError(firstError, t('common.removeFailed'))
+        else toast.error(t('common.removeFailed'))
+      } else {
+        toast.warning(t('common.removedPartial', { deleted, failed }))
+        if (firstError) handleServerError(firstError, t('common.removeFailed'))
+      }
     },
+    onSettled: () => finishRemoval(invalidate, () => setRemoving(null)),
   })
 
   const actions = useMemo<APIKeyRowActions>(
@@ -128,7 +136,7 @@ export function APIKeys() {
                 setDialogOpen(true)
               }}
             >
-              <AddIcon icon={KeyRound} />
+              <AddIcon icon={KeyRound} plusPosition='top-left' />
               {t('apiKeys.createKey')}
             </Button>
           }
@@ -143,9 +151,13 @@ export function APIKeys() {
             actions={actions}
             accountNames={accountNames}
             onBulkSetEnabled={(selected, enabled) =>
-              selected
-                .filter((apiKey) => apiKey.enabled !== enabled)
-                .forEach((apiKey) => void toggle(apiKey).catch(swallowReportedError))
+              void mapBounded(
+                selected.filter((apiKey) => apiKey.enabled !== enabled),
+                BULK_ACTION_CONCURRENCY,
+                async (apiKey) => {
+                  await toggle(apiKey).catch(swallowReportedError)
+                }
+              )
             }
             onBulkDelete={setRemoving}
           />

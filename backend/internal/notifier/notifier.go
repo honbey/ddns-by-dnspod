@@ -224,7 +224,7 @@ func (s *Sender) SendNtfy(cfg NtfyConfig, msg Message, extra Extras) error {
 	if cfg.Priority > 0 {
 		req.Header.Set("Priority", fmt.Sprintf("%d", cfg.Priority))
 	}
-	// Tags goes out as a header too, so it is cleaned like the custom ones
+	// Tags go out as a header too, so they are cleaned like the custom ones.
 	if tags := strings.TrimSpace(extra.Tags); tags != "" {
 		req.Header.Set("Tags", headerReplacer.Replace(tags))
 	}
@@ -596,7 +596,7 @@ func isRestricted(ip net.IP) bool {
 		cgnatRange.Contains(ip)
 }
 
-// checkAddress reports whether a single address may be reached.
+// checkAddress refuses an address a channel may not reach unless allowed.
 //
 // Public addresses always pass. Restricted ones need a matching entry in
 // allowed, which comes from notifier.allow_private; without one, nothing

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ListChecks, Play } from 'lucide-react'
+import { ListChecks, Loader2, Play } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { listAccounts } from '@/features/accounts/api'
@@ -15,7 +15,9 @@ import {
 import { handleServerError } from '@/lib/handle-server-error'
 import { swallowReportedError } from '@/lib/query-client'
 import { describeRunMessage } from '@/lib/describe-run-message'
-import { mapBounded } from '@/lib/lists'
+import { BULK_ACTION_CONCURRENCY, deleteBounded, mapBounded } from '@/lib/lists'
+import { useBulkProgress } from '@/lib/use-bulk-progress'
+import { finishRemoval, submitAndKeepOpen } from '@/lib/dialogs'
 import { type DDNSTask } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -32,7 +34,7 @@ import { type TaskRowActions } from './components/tasks-columns'
 import { hostLabel } from './hosts'
 import { TasksTable } from './components/tasks-table'
 
-/** Everything down to the account id is what the API takes; the rest is history. */
+/** The API takes these fields; everything else on the task is derived. */
 function asInput(task: DDNSTask): TaskInput {
   return {
     account_id: task.account_id,
@@ -46,16 +48,6 @@ function asInput(task: DDNSTask): TaskInput {
     notify_on_change: task.notify_on_change,
   }
 }
-
-/**
- * How many requests a bulk run keeps in flight.
- *
- * Every one of them ends in a DNSPod write, so the pool is what keeps "Run all"
- * from arriving as a burst: small enough to stay clear of the provider's rate
- * limit, wide enough that a long list still finishes in one sitting.
- */
-const RUN_CONCURRENCY = 4
-const BULK_CONCURRENCY = 4
 
 /**
  * The list of hosts this deployment keeps pointed at itself.
@@ -150,54 +142,44 @@ export function Tasks() {
     },
   })
 
-  // How far a bulk run has got. A mutation's own isPending follows one call -
-  // the last one to start - so a button bound to it re-enables while most of
-  // the pool is still running.
-  const [runProgress, setRunProgress] = useState<{
-    done: number
-    total: number
-  } | null>(null)
+  const {
+    progress: runProgress,
+    start: startRun,
+    tick: tickRun,
+    clear: clearRun,
+  } = useBulkProgress()
 
   const runMany = async (ids: number[]) => {
     if (ids.length === 0 || runProgress) return
-    setRunProgress({ done: 0, total: ids.length })
-    await mapBounded(ids, RUN_CONCURRENCY, async (id) => {
+    startRun(ids.length)
+    await mapBounded(ids, BULK_ACTION_CONCURRENCY, async (id) => {
       try {
         await runAsync(id)
       } catch {
         // One failed task must not drain the pool and strand the rest.
       } finally {
-        setRunProgress((state) => (state ? { ...state, done: state.done + 1 } : state))
+        tickRun()
       }
     })
-    setRunProgress(null)
+    clearRun()
   }
 
   const { mutateAsync: remove, isPending: removingPending } = useMutation({
-    mutationFn: async (ids: number[]) => {
-      let deleted = 0
-      let failed = 0
-      await mapBounded(ids, BULK_CONCURRENCY, async (id) => {
-        try {
-          await deleteTask(id)
-          deleted += 1
-        } catch {
-          failed += 1
-        }
-      })
-      return { deleted, failed }
-    },
-    onSuccess: ({ deleted, failed }) => {
+    mutationFn: async (ids: number[]) => deleteBounded(ids, (id) => deleteTask(id)),
+    onSuccess: ({ deleted, failed, firstError }) => {
       if (deleted === 0 && failed === 0) return
       if (failed === 0) toast.success(t('tasks.removed'))
-      else if (deleted === 0) toast.error(t('tasks.removeFailed'))
-      else toast.warning(t('tasks.removedPartial', { deleted, failed }))
+      else if (deleted === 0) {
+        // The first failure's own wording - in use, network, whatever - says
+        // what a count cannot, so it wins over the generic refusal.
+        if (firstError) handleServerError(firstError, t('tasks.removeFailed'))
+        else toast.error(t('tasks.removeFailed'))
+      } else {
+        toast.warning(t('common.removedPartial', { deleted, failed }))
+        if (firstError) handleServerError(firstError, t('tasks.removeFailed'))
+      }
     },
-    onSettled: async () => {
-      // Runs on failure too; see removeSelected in records for the reasoning.
-      await invalidate()
-      setRemoving(null)
-    },
+    onSettled: () => finishRemoval(invalidate, () => setRemoving(null)),
   })
 
   const actions = useMemo<TaskRowActions>(
@@ -233,7 +215,11 @@ export function Tasks() {
                 disabled={runProgress !== null || tasks.length === 0}
                 onClick={() => void runMany(tasks.map((task) => task.id))}
               >
-                <Play className='size-4' />
+                {runProgress ? (
+                  <Loader2 className='size-4 animate-spin' />
+                ) : (
+                  <Play className='size-4' />
+                )}
                 {runProgress
                   ? t('tasks.running', { done: runProgress.done, total: runProgress.total })
                   : t('tasks.runAll')}
@@ -245,7 +231,7 @@ export function Tasks() {
                   setDialogOpen(true)
                 }}
               >
-                <AddIcon icon={ListChecks} plusPosition='bottom-left' />
+                <AddIcon icon={ListChecks} plusPosition='top-left' />
                 {t('tasks.add')}
               </Button>
             </>
@@ -264,7 +250,7 @@ export function Tasks() {
             onBulkSetEnabled={(selected, enabled) =>
               void mapBounded(
                 selected.filter((task) => task.enabled !== enabled),
-                BULK_CONCURRENCY,
+                BULK_ACTION_CONCURRENCY,
                 async (task) => {
                   await toggle(task).catch(swallowReportedError)
                 }
@@ -280,13 +266,7 @@ export function Tasks() {
         onOpenChange={setDialogOpen}
         task={editing}
         saving={saving}
-        onSubmit={async (input) => {
-          try {
-            await save({ id: editing?.id, input })
-          } catch {
-            // Keep the dialog open so what was typed can be retried.
-          }
-        }}
+        onSubmit={(input) => submitAndKeepOpen(() => save({ id: editing?.id, input }))}
       />
 
       <ConfirmDialog
@@ -298,9 +278,7 @@ export function Tasks() {
         isLoading={removingPending}
         title={
           removing?.length === 1
-            ? t('tasks.removeOne', {
-                host: removing[0] ? hostLabel(removing[0]) : '',
-              })
+            ? t('common.deleteOne', { name: removing[0] ? hostLabel(removing[0]) : '' })
             : t('tasks.removeMany', { count: removing?.length ?? 0 })
         }
         desc={t('tasks.removeDescription')}

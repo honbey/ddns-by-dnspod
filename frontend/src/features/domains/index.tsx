@@ -102,7 +102,7 @@ export function Domains() {
                 onClick={() => domains.refetch()}
               >
                 <RefreshCw className={domains.isFetching ? 'animate-spin' : undefined} />
-                {t('domains.refresh')}
+                {t('common.refresh')}
               </Button>
             </>
           }
@@ -309,7 +309,7 @@ function ImportDialog({ domain, defaultAccountId, onClose, onDone }: ImportDialo
           </Button>
           <Button size='sm' disabled={!ready || isPending} onClick={() => mutate()}>
             {isPending ? <Loader2 className='animate-spin' /> : null}
-            {t('common.confirm')}
+            {t('common.save')}
           </Button>
         </SheetFooter>
       </SheetContent>

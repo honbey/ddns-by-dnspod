@@ -11,6 +11,9 @@ import {
   verifyAccount,
 } from '@/features/accounts/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { swallowReportedError } from '@/lib/query-client'
+import { finishRemoval, submitAndKeepOpen } from '@/lib/dialogs'
+import { deleteBounded } from '@/lib/lists'
 import { clearMissingAccountNotice } from '@/lib/query-client'
 import { type Account } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -65,17 +68,24 @@ export function Accounts() {
     onError: (error) => handleServerError(error, t('accounts.refused')),
   })
 
-  const { mutate: remove, isPending: removingPending } = useMutation({
+  const { mutateAsync: remove, isPending: removingPending } = useMutation({
     mutationFn: async (selected: Account[]) => {
-      for (const account of selected) await deleteAccount(account.id)
+      return deleteBounded(selected, (account) => deleteAccount(account.id))
     },
-    onSuccess: () => toast.success(t('accounts.removed')),
-    onSettled: async () => {
-      // Runs on failure too; see removeSelected in records for the reasoning.
-      await invalidate()
-      setRemoving(null)
+    onSuccess: ({ deleted, failed, firstError }) => {
+      if (deleted === 0 && failed === 0) return
+      if (failed === 0) toast.success(t('accounts.removed'))
+      else if (deleted === 0) {
+        // A refusal is most likely the reference check answering 409 in use,
+        // so its own wording goes back through the shared error handler.
+        if (firstError) handleServerError(firstError, t('accounts.removeInUse'))
+        else toast.error(t('common.removeFailed'))
+      } else {
+        toast.warning(t('common.removedPartial', { deleted, failed }))
+        if (firstError) handleServerError(firstError, t('accounts.removeInUse'))
+      }
     },
-    onError: (error) => handleServerError(error, t('accounts.removeInUse')),
+    onSettled: () => finishRemoval(invalidate, () => setRemoving(null)),
   })
 
   const { mutate: verifyMany } = useMutation({
@@ -126,7 +136,7 @@ export function Accounts() {
                 setDialogOpen(true)
               }}
             >
-              <AddIcon icon={AccountIcon} plusPosition='bottom-left' />
+              <AddIcon icon={AccountIcon} plusPosition='top-left' />
               {t('accounts.add')}
             </Button>
           }
@@ -150,13 +160,7 @@ export function Accounts() {
         onOpenChange={setDialogOpen}
         account={editing}
         saving={saving}
-        onSubmit={async (input) => {
-          try {
-            await save({ id: editing?.id, input })
-          } catch {
-            // Keep the dialog open so what was typed can be retried.
-          }
-        }}
+        onSubmit={(input) => submitAndKeepOpen(() => save({ id: editing?.id, input }))}
       />
 
       <ConfirmDialog
@@ -173,9 +177,7 @@ export function Accounts() {
         }
         desc={t('accounts.removeDescription')}
         confirmText={t('common.delete')}
-        handleConfirm={() => {
-          if (removing) remove(removing)
-        }}
+        handleConfirm={() => void remove(removing ?? []).catch(swallowReportedError)}
       />
     </>
   )

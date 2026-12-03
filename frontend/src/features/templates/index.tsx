@@ -4,6 +4,7 @@ import { FileText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { handleServerError } from '@/lib/handle-server-error'
+import { submitAndKeepOpen } from '@/lib/dialogs'
 import { swallowReportedError } from '@/lib/query-client'
 import { type NotifyTemplate } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -71,7 +72,7 @@ export function TemplatesPanel() {
             setDialogOpen(true)
           }}
         >
-          <AddIcon icon={FileText} />
+          <AddIcon icon={FileText} plusPosition='top-left' />
           {t('templates.add')}
         </Button>
       </TabActions>
@@ -87,13 +88,7 @@ export function TemplatesPanel() {
         onOpenChange={setDialogOpen}
         template={editing}
         saving={saving}
-        onSubmit={async (input) => {
-          try {
-            await save({ id: editing?.id, input })
-          } catch {
-            // Keep the dialog open so what was typed can be retried.
-          }
-        }}
+        onSubmit={(input) => submitAndKeepOpen(() => save({ id: editing?.id, input }))}
       />
 
       <ConfirmDialog

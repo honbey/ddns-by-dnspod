@@ -10,8 +10,6 @@ import (
 	"ddns-by-dnspod/internal/metrics"
 )
 
-// RegisterRoutes registers all routes.
-//
 // Note: batch deletion uses /records/batch-delete instead of DELETE /records/batch,
 // which would be ambiguous with the :id parameter of DELETE /records/:id.
 func (s *Server) RegisterRoutes(r *gin.Engine, cfg config.Config) {

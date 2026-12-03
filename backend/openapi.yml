@@ -490,6 +490,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/ServerError" }
   /api/ddns/tasks/{id}:
     parameters:
       - { $ref: "#/components/parameters/Id" }
@@ -519,6 +520,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/ServerError" }
     delete:
       tags: [tasks]
       operationId: deleteTask
@@ -697,6 +699,7 @@ paths:
               schema: { $ref: "#/components/schemas/EnvelopeOfNotifyChannel" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
   /api/notify/channels/{id}:
     parameters:
       - { $ref: "#/components/parameters/Id" }
@@ -715,6 +718,7 @@ paths:
               schema: { $ref: "#/components/schemas/EnvelopeOfNotifyChannel" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
     delete:
       tags: [notifications]
       operationId: deleteChannel
@@ -768,6 +772,7 @@ paths:
               schema: { $ref: "#/components/schemas/EnvelopeOfNotifyDefaults" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
 
   /api/notify/log:
     get:
@@ -881,6 +886,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/ServerError" }
   /api/certificates/{id}:
     parameters:
       - { $ref: "#/components/parameters/Id" }
@@ -903,6 +909,7 @@ paths:
               schema: { $ref: "#/components/schemas/EnvelopeOfCertificate" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
     delete:
       tags: [certificates]
       operationId: deleteCertificate

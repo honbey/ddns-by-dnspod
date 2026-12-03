@@ -14,10 +14,8 @@ import (
 	"ddns-by-dnspod/internal/store"
 )
 
-// defaultCron is the default schedule
 const defaultCron = "*/5 * * * *"
 
-// taskTimeout is the timeout of a single task run
 const taskTimeout = 2 * time.Minute
 
 // Scheduler manages the cron scheduling of DDNS tasks

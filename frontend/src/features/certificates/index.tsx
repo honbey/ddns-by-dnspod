@@ -13,8 +13,9 @@ import {
   updateCertificate,
 } from '@/features/certificates/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { finishRemoval, submitAndKeepOpen } from '@/lib/dialogs'
 import { swallowReportedError } from '@/lib/query-client'
-import { mapBounded } from '@/lib/lists'
+import { deleteBounded, mapBounded } from '@/lib/lists'
 import { acmeEnabled } from '@/lib/config'
 import { type Certificate } from '@/lib/types'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -128,15 +129,20 @@ export function Certificates() {
 
   const { mutateAsync: remove, isPending: removingPending } = useMutation({
     mutationFn: async (certs: Certificate[]) => {
-      for (const cert of certs) await deleteCertificate(cert.id)
+      return deleteBounded(certs, (cert) => deleteCertificate(cert.id))
     },
-    onSuccess: () => toast.success(t('certificates.removed')),
-    onSettled: async () => {
-      // Runs on failure too, so a failure after part of the work has gone
-      // through does not leave the table showing a row the server dropped.
-      await invalidate()
-      setRemoving(null)
+    onSuccess: ({ deleted, failed, firstError }) => {
+      if (deleted === 0 && failed === 0) return
+      if (failed === 0) toast.success(t('certificates.removed'))
+      else if (deleted === 0) {
+        if (firstError) handleServerError(firstError, t('common.removeFailed'))
+        else toast.error(t('common.removeFailed'))
+      } else {
+        toast.warning(t('common.removedPartial', { deleted, failed }))
+        if (firstError) handleServerError(firstError, t('common.removeFailed'))
+      }
     },
+    onSettled: () => finishRemoval(invalidate, () => setRemoving(null)),
   })
 
   // The switch in the list edits one field, so it takes the same route the
@@ -231,7 +237,7 @@ export function Certificates() {
               }
               if (targets.length < selected.length) {
                 toast.info(
-                  t('certificates.bulkDeleteSkipped', { count: selected.length - targets.length }),
+                  t('certificates.bulkDeleteSkipped', { count: selected.length - targets.length })
                 )
               }
               setRemoving(targets)
@@ -246,13 +252,7 @@ export function Certificates() {
         certificate={editing}
         saving={saving}
         canIssue={canIssue}
-        onSubmit={async (input) => {
-          try {
-            await save({ id: editing?.id, input })
-          } catch {
-            // Keep the dialog open so what was typed can be retried.
-          }
-        }}
+        onSubmit={(input) => submitAndKeepOpen(() => save({ id: editing?.id, input }))}
       />
 
       <ConfirmDialog

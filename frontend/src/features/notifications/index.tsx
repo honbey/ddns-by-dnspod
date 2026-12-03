@@ -15,7 +15,9 @@ import {
 import { type MessageKey } from '@/i18n'
 import { handleServerError } from '@/lib/handle-server-error'
 import { swallowReportedError } from '@/lib/query-client'
-import { mapBounded } from '@/lib/lists'
+import { BULK_ACTION_CONCURRENCY, deleteBounded, mapBounded } from '@/lib/lists'
+import { useBulkProgress } from '@/lib/use-bulk-progress'
+import { finishRemoval, submitAndKeepOpen } from '@/lib/dialogs'
 import { type NotifyChannel } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -81,16 +83,16 @@ export function ChannelsPanel() {
     onError: (error) => handleServerError(error, t('notifications.nothingDelivered')),
   })
 
-  // Same reasoning as on the tasks page: one mutation's isPending only follows
-  // its own call, which is not what a button over a list should show.
-  const [testProgress, setTestProgress] = useState<{
-    done: number
-    total: number
-  } | null>(null)
+  const {
+    progress: testProgress,
+    start: startTest,
+    tick: tickTest,
+    clear: clearTest,
+  } = useBulkProgress()
 
   const testMany = async (ids: number[]) => {
     if (ids.length === 0 || testProgress) return
-    setTestProgress({ done: 0, total: ids.length })
+    startTest(ids.length)
     try {
       await mapBounded(ids, TEST_CONCURRENCY, async (id) => {
         try {
@@ -98,7 +100,7 @@ export function ChannelsPanel() {
         } catch (error) {
           swallowReportedError(error)
         } finally {
-          setTestProgress((state) => (state ? { ...state, done: state.done + 1 } : state))
+          tickTest()
         }
       })
       // The outcome is stored on each channel row. Read the list once after
@@ -108,7 +110,7 @@ export function ChannelsPanel() {
     } finally {
       // Runs even when the refresh fails: a progress state left behind would
       // keep the button disabled until the page is reloaded.
-      setTestProgress(null)
+      clearTest()
     }
   }
 
@@ -132,14 +134,20 @@ export function ChannelsPanel() {
 
   const { mutateAsync: remove, isPending: removingPending } = useMutation({
     mutationFn: async (selected: NotifyChannel[]) => {
-      for (const channel of selected) await deleteChannel(channel.id)
+      return deleteBounded(selected, (channel) => deleteChannel(channel.id))
     },
-    onSuccess: () => toast.success(t('notifications.removed')),
-    onSettled: async () => {
-      // Runs on failure too; see removeSelected in records for the reasoning.
-      await invalidate()
-      setRemoving(null)
+    onSuccess: ({ deleted, failed, firstError }) => {
+      if (deleted === 0 && failed === 0) return
+      if (failed === 0) toast.success(t('notifications.removed'))
+      else if (deleted === 0) {
+        if (firstError) handleServerError(firstError, t('common.removeFailed'))
+        else toast.error(t('common.removeFailed'))
+      } else {
+        toast.warning(t('common.removedPartial', { deleted, failed }))
+        if (firstError) handleServerError(firstError, t('common.removeFailed'))
+      }
     },
+    onSettled: () => finishRemoval(invalidate, () => setRemoving(null)),
   })
 
   const actions = useMemo<ChannelRowActions>(
@@ -170,7 +178,7 @@ export function ChannelsPanel() {
           onClick={() => void testMany(channels.map((channel) => channel.id))}
         >
           {testProgress || testing ? (
-            <Loader2 className='animate-spin' />
+            <Loader2 className='size-4 animate-spin' />
           ) : (
             <Send className='size-4' />
           )}
@@ -188,7 +196,7 @@ export function ChannelsPanel() {
             setDialogOpen(true)
           }}
         >
-          <AddIcon icon={BellRing} />
+          <AddIcon icon={BellRing} plusPosition='top-left' />
           {t('notifications.add')}
         </Button>
       </TabActions>
@@ -202,9 +210,13 @@ export function ChannelsPanel() {
           actions={actions}
           onBulkTest={(selected) => void testMany(selected.map((channel) => channel.id))}
           onBulkSetEnabled={(selected, enabled) =>
-            selected
-              .filter((channel) => channel.enabled !== enabled)
-              .forEach((channel) => void toggle(channel).catch(swallowReportedError))
+            void mapBounded(
+              selected.filter((channel) => channel.enabled !== enabled),
+              BULK_ACTION_CONCURRENCY,
+              async (channel) => {
+                await toggle(channel).catch(swallowReportedError)
+              }
+            )
           }
           onBulkDelete={setRemoving}
         />
@@ -215,13 +227,7 @@ export function ChannelsPanel() {
         onOpenChange={setDialogOpen}
         channel={editing}
         saving={saving}
-        onSubmit={async (input) => {
-          try {
-            await save({ id: editing?.id, input })
-          } catch {
-            // Keep the dialog open so what was typed can be retried.
-          }
-        }}
+        onSubmit={(input) => submitAndKeepOpen(() => save({ id: editing?.id, input }))}
       />
 
       <ConfirmDialog

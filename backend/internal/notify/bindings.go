@@ -17,9 +17,20 @@ import (
 	"ddns-by-dnspod/internal/notifier"
 )
 
-// ErrResolveFailed marks a storage failure while resolving bindings. Callers
-// keep the detail in logs and answer with a generic message instead.
-var ErrResolveFailed = errors.New("notification bindings could not be resolved")
+// ValidationError is a rejection the caller's own payload caused: a missing
+// id, a binding that names a channel that is not there. Its message may be
+// answered verbatim. It is the whitelist: any other error a resolve returns
+// is internal and callers must answer generically, so new failure sources
+// default to silence rather than to leaking err.Error().
+type ValidationError struct {
+	msg string
+}
+
+func (e *ValidationError) Error() string { return e.msg }
+
+func invalidf(format string, args ...any) error {
+	return &ValidationError{msg: fmt.Sprintf(format, args...)}
+}
 
 // MaxBindings caps how many channels one owner may address. Several are normal
 // (a phone and a chat room); twenty is already more than anyone reads.
@@ -70,7 +81,7 @@ func ResolveDefaults(db *gorm.DB, inputs []BindingInput) (model.NotificationList
 // and may be for any event.
 func resolve(db *gorm.DB, event string, requireEvent bool, inputs []BindingInput) (model.NotificationList, error) {
 	if len(inputs) > MaxBindings {
-		return nil, fmt.Errorf("at most %d notification channels are allowed", MaxBindings)
+		return nil, invalidf("at most %d notification channels are allowed", MaxBindings)
 	}
 	if len(inputs) == 0 {
 		return model.NotificationList{}, nil
@@ -81,20 +92,20 @@ func resolve(db *gorm.DB, event string, requireEvent bool, inputs []BindingInput
 	seenChannels := make(map[uint]bool, len(inputs))
 	for _, input := range inputs {
 		if input.ChannelID == 0 {
-			return nil, errors.New("channel_id is required")
+			return nil, &ValidationError{"channel_id is required"}
 		}
 		if requireEvent && input.TemplateID == 0 {
-			return nil, errors.New("template_id is required")
+			return nil, &ValidationError{"template_id is required"}
 		}
 		if seenChannels[input.ChannelID] {
-			return nil, errors.New("each channel may be bound once")
+			return nil, &ValidationError{"each channel may be bound once"}
 		}
 		seenChannels[input.ChannelID] = true
 		if len(input.Title) > MaxTextLength || len(input.Tags) > MaxTextLength {
-			return nil, fmt.Errorf("title and tags may be at most %d characters", MaxTextLength)
+			return nil, invalidf("title and tags may be at most %d characters", MaxTextLength)
 		}
 		if err := notifier.ValidateHeaders(input.Headers); err != nil {
-			return nil, err
+			return nil, &ValidationError{msg: err.Error()}
 		}
 		channelIDs = append(channelIDs, input.ChannelID)
 		if input.TemplateID != 0 {
@@ -104,12 +115,12 @@ func resolve(db *gorm.DB, event string, requireEvent bool, inputs []BindingInput
 
 	var channels []model.NotifyChannel
 	if err := db.Where("id IN ?", channelIDs).Find(&channels).Error; err != nil {
-		return nil, fmt.Errorf("%w: read notification channels: %w", ErrResolveFailed, err)
+		return nil, fmt.Errorf("read notification channels: %w", err)
 	}
 	var templates []model.NotifyTemplate
 	if len(templateIDs) > 0 {
 		if err := db.Where("id IN ?", templateIDs).Find(&templates).Error; err != nil {
-			return nil, fmt.Errorf("%w: read notification templates: %w", ErrResolveFailed, err)
+			return nil, fmt.Errorf("read notification templates: %w", err)
 		}
 	}
 
@@ -125,15 +136,15 @@ func resolve(db *gorm.DB, event string, requireEvent bool, inputs []BindingInput
 	refs := make(model.NotificationList, 0, len(inputs))
 	for _, input := range inputs {
 		if _, exists := byChannel[input.ChannelID]; !exists {
-			return nil, fmt.Errorf("notification channel %d does not exist", input.ChannelID)
+			return nil, invalidf("notification channel %d does not exist", input.ChannelID)
 		}
 		if input.TemplateID != 0 {
 			template, exists := byTemplate[input.TemplateID]
 			if !exists {
-				return nil, fmt.Errorf("notification template %d does not exist", input.TemplateID)
+				return nil, invalidf("notification template %d does not exist", input.TemplateID)
 			}
 			if requireEvent && template.Event != event {
-				return nil, fmt.Errorf("template %q is for %s events, not %s", template.Name, template.Event, event)
+				return nil, invalidf("template %q is for %s events, not %s", template.Name, template.Event, event)
 			}
 		}
 		refs = append(refs, model.NotificationRef{

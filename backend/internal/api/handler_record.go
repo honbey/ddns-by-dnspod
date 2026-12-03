@@ -157,7 +157,6 @@ type batchDeleteInput struct {
 	IDs []uint64 `json:"ids" binding:"required,min=1"`
 }
 
-// listDomains lists domains
 func (s *Server) listDomains(c *gin.Context) {
 	accountID, valid := parseAccountID(c)
 	if !valid {
@@ -288,7 +287,6 @@ func (s *Server) listRecordLines(c *gin.Context) {
 	ok(c, lines)
 }
 
-// createRecord creates a record
 func (s *Server) createRecord(c *gin.Context) {
 	domain := pathDomain(c)
 	if domain == "" {
@@ -413,7 +411,6 @@ func (s *Server) batchCreateRecords(c *gin.Context) {
 	ok(c, gin.H{"succeeded": succeeded, "failed": failed})
 }
 
-// updateRecord updates a record
 func (s *Server) updateRecord(c *gin.Context) {
 	domain := pathDomain(c)
 	if domain == "" {
@@ -480,7 +477,6 @@ func (s *Server) updateRecord(c *gin.Context) {
 	ok(c, gin.H{"record_id": recordID})
 }
 
-// deleteRecord deletes a record
 func (s *Server) deleteRecord(c *gin.Context) {
 	domain := pathDomain(c)
 	if domain == "" {
@@ -510,7 +506,6 @@ func (s *Server) deleteRecord(c *gin.Context) {
 	ok(c, gin.H{"deleted": recordID})
 }
 
-// batchDeleteRecords deletes records in batch
 func (s *Server) batchDeleteRecords(c *gin.Context) {
 	domain := pathDomain(c)
 	if domain == "" {
@@ -551,7 +546,6 @@ func (s *Server) batchDeleteRecords(c *gin.Context) {
 	ok(c, gin.H{"deleted": deleted, "failed": failed})
 }
 
-// setRecordStatus enables or disables a record
 func (s *Server) setRecordStatus(c *gin.Context) {
 	domain := pathDomain(c)
 	if domain == "" {

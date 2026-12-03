@@ -91,7 +91,7 @@ export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
   if (data.length === 0) {
     return (
       <p className='text-muted-foreground flex h-64 items-center justify-center text-sm'>
-        {t('dashboard.addressHistoryEmpty')}
+        {t('history.ipEmpty')}
       </p>
     )
   }

@@ -17,7 +17,6 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
@@ -153,6 +152,9 @@ func TestRejectionBudget(t *testing.T) {
 	}
 	if payload.Error == "" {
 		t.Error("429 names no error")
+	}
+	if payload.RequestID != "" {
+		t.Errorf("429 carries a request id %q, want none", payload.RequestID)
 	}
 
 	// The health probe stays public and unthrottled: an orchestrator must not
@@ -295,8 +297,23 @@ func TestAPIKeyFlow(t *testing.T) {
 	code, raw = a.do(http.MethodGet, "/api/v1/domains/example.com/records", map[string]string{
 		"X-Api-Key": created.Key,
 	})
-	if code != http.StatusOK {
+	// The seeded account has no reachable DNSPod credentials, so a provider
+	// error (502) is fine. A 503 would mean the public API is switched off -
+	// the endpoint then answers before the key is ever checked - and a 404 or
+	// 500 means the route or handler is broken, so anything else fails.
+	if code != http.StatusOK && code != http.StatusBadGateway {
 		t.Fatalf("API key was not accepted: status %d (%s)", code, raw)
+	}
+	if code == http.StatusBadGateway {
+		var payload struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("502 is not JSON: %s", raw)
+		}
+		if payload.Error != "DNSPod call failed" {
+			t.Fatalf("502 names %q, want the provider failure wording", payload.Error)
+		}
 	}
 }
 
@@ -321,7 +338,13 @@ func TestAPIKeyRejectBudget(t *testing.T) {
 	if code != http.StatusTooManyRequests {
 		t.Fatalf("want 429 past the budget, got %d (%s)", code, raw)
 	}
-	if strings.Contains(string(raw), "request_id") {
-		t.Fatalf("the 429 must not carry a request id: %s", raw)
+	var payload struct {
+		RequestID string `json:"request_id"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("429 is not JSON: %s", raw)
+	}
+	if payload.RequestID != "" {
+		t.Errorf("429 carries a request id %q, want none", payload.RequestID)
 	}
 }

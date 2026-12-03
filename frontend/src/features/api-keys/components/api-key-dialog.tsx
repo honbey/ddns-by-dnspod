@@ -240,7 +240,7 @@ export function APIKeyDialog({ open, onOpenChange, apiKey, saving, onSubmit }: A
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {apiKey ? t('common.saveChanges') : t('apiKeys.createKey')}
+                {apiKey ? t('common.save') : t('apiKeys.createKey')}
               </Button>
             </DialogFooter>
           </form>

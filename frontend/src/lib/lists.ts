@@ -79,3 +79,38 @@ export async function mapBounded<T>(
   })
   await Promise.all(workers)
 }
+
+/** One width for every per-row bulk action; small enough to stay polite. */
+export const BULK_ACTION_CONCURRENCY = 4
+
+/** The outcome of deleting several rows through one dialog. */
+export interface BulkRemoval {
+  deleted: number
+  failed: number
+  firstError?: unknown
+}
+
+/**
+ * Deletes rows with bounded concurrency and keeps going after a failure. The
+ * caller reports the counts; a single generic toast would hide a partial
+ * removal.
+ */
+export async function deleteBounded<T>(
+  items: readonly T[],
+  remove: (item: T) => Promise<unknown>,
+  limit = BULK_ACTION_CONCURRENCY
+): Promise<BulkRemoval> {
+  let deleted = 0
+  let failed = 0
+  let firstError: unknown
+  await mapBounded(items, limit, async (item) => {
+    try {
+      await remove(item)
+      deleted += 1
+    } catch (error) {
+      if (firstError === undefined) firstError = error
+      failed += 1
+    }
+  })
+  return { deleted, failed, firstError }
+}

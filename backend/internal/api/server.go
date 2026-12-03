@@ -79,6 +79,11 @@ func (cc *clientCache) removeExpiredLocked(now time.Time) {
 // is missing or expired. The build runs outside the lock: only the placeholder
 // is held under it, so one slow account cannot delay every other account.
 //
+// The placeholder is installed under the same lock hold that decided it is
+// missing. Deciding and installing in two steps would let two cold-start
+// requests each install their own and overwrite the other, turning one build
+// into several.
+//
 // A version counter keeps the old race from coming back. An account change
 // bumps it while dropping the client; a build that started before that commit
 // sees the mismatch and is discarded rather than cached with stale credentials.
@@ -104,20 +109,18 @@ func (cc *clientCache) getOrBuild(id uint, build func() (*dnspod.Client, error))
 		}
 		return ongoing.cli, nil
 	}
-	cc.mu.Unlock()
-	return cc.build(id, build)
-}
-
-// build runs one client build, releasing the per-account placeholder whatever
-// the outcome - including a panic inside the build, which would otherwise
-// leave the next caller for this account waiting forever.
-func (cc *clientCache) build(id uint, build func() (*dnspod.Client, error)) (cli *dnspod.Client, err error) {
-	cc.mu.Lock()
 	version := cc.versions[id]
 	ongoing := &clientBuild{done: make(chan struct{})}
 	cc.building[id] = ongoing
 	cc.mu.Unlock()
 
+	return cc.build(id, version, ongoing, build)
+}
+
+// build runs one client build, releasing the per-account placeholder whatever
+// the outcome - including a panic inside the build, which would otherwise
+// leave the next caller for this account waiting forever.
+func (cc *clientCache) build(id uint, version uint64, ongoing *clientBuild, build func() (*dnspod.Client, error)) (cli *dnspod.Client, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			cli, err = nil, fmt.Errorf("panic building the client: %v", r)
@@ -143,7 +146,9 @@ func (cc *clientCache) build(id uint, build func() (*dnspod.Client, error)) (cli
 // remove drops a cached client, used when an account changes or is deleted.
 // The version entry stays behind either way: a build that started before the
 // drop compares against it to decide its result is stale, and deleting the
-// entry would make that comparison pass again.
+// entry would make that comparison pass again. That leaves one 8-byte entry
+// per account ever created - unbounded in principle, but accounts are created
+// by a human in a settings page, so the map stays a rounding error.
 func (cc *clientCache) remove(id uint) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()

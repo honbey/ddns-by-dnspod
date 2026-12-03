@@ -63,7 +63,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
             variant={destructive ? 'destructive' : 'default'}
             disabled={disabled || isLoading}
           >
-            {confirmText ?? t('common.continue')}
+            {confirmText ?? t('common.confirm')}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

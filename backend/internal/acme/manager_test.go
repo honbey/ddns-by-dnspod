@@ -307,7 +307,7 @@ func TestIssuanceSlotsBoundTheConcurrency(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		manager.run(&cert)
+		manager.run(&cert, context.Background())
 	}()
 	select {
 	case <-done:

@@ -191,7 +191,7 @@ export function AccountDialog({
               </Button>
               <Button type='submit' size='sm' disabled={saving}>
                 {saving && <Loader2 className='animate-spin' />}
-                {account ? t('common.saveChanges') : t('accounts.add')}
+                {account ? t('common.save') : t('accounts.add')}
               </Button>
             </DialogFooter>
           </form>

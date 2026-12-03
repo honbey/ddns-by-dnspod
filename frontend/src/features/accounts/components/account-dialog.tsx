@@ -10,13 +10,13 @@ import { type Account } from '@/lib/types'
 import { FieldHelp } from '@/components/field-help'
 import { Button } from '@/components/ui/button'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import {
   Form,
   FormControl,
@@ -77,6 +77,9 @@ type AccountDialogProps = {
  * Only ever write half of a pair here: the key being blank while editing is how
  * it says "leave the stored one alone", which is what makes it possible to rename
  * an account without knowing its key.
+ *
+ * Presented as a side sheet like every other form: the list stays visible while
+ * a record is edited, and a long form has the full height to scroll in.
  */
 export function AccountDialog({
   open,
@@ -106,80 +109,82 @@ export function AccountDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-lg'>
-        <DialogHeader>
-          <DialogTitle>{account ? t('accounts.editTitle') : t('accounts.add')}</DialogTitle>
-          <DialogDescription>{t('accounts.dialogHint')}</DialogDescription>
-        </DialogHeader>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className='w-full gap-0 p-0 sm:max-w-xl'>
+        <SheetHeader className='pe-10'>
+          <SheetTitle>{account ? t('accounts.editTitle') : t('accounts.add')}</SheetTitle>
+          <SheetDescription>{t('accounts.dialogHint')}</SheetDescription>
+        </SheetHeader>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(submit)} className='space-y-6'>
-            <FormField
-              control={form.control}
-              name='name'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('common.name')}</FormLabel>
-                  <FormControl>
-                    <Input placeholder={t('accounts.namePlaceholder')} {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+          <form onSubmit={form.handleSubmit(submit)} className='flex min-h-0 flex-1 flex-col'>
+            <div className='min-h-0 flex-1 space-y-6 overflow-y-auto p-4'>
+              <FormField
+                control={form.control}
+                name='name'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('common.name')}</FormLabel>
+                    <FormControl>
+                      <Input placeholder={t('accounts.namePlaceholder')} {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-            <FormField
-              control={form.control}
-              name='secret_id'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('accounts.secretIdLabel')}</FormLabel>
-                  <FormControl>
-                    <Input {...field} className='font-mono' />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+              <FormField
+                control={form.control}
+                name='secret_id'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('accounts.secretIdLabel')}</FormLabel>
+                    <FormControl>
+                      <Input {...field} className='font-mono' />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-            <FormField
-              control={form.control}
-              name='secret_key'
-              render={({ field }) => (
-                <FormItem>
-                  <div className='flex items-center gap-1.5'>
-                    <FormLabel>{t('accounts.secretKeyLabel')}</FormLabel>
-                    <FieldHelp field={t('accounts.secretKeyLabel')}>
-                      {account ? t('accounts.secretKeyKeep') : t('accounts.secretKeyEncrypted')}
-                    </FieldHelp>
-                  </div>
-                  <FormControl>
-                    <Input type='password' {...field} autoComplete='new-password' />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+              <FormField
+                control={form.control}
+                name='secret_key'
+                render={({ field }) => (
+                  <FormItem>
+                    <div className='flex items-center gap-1.5'>
+                      <FormLabel>{t('accounts.secretKeyLabel')}</FormLabel>
+                      <FieldHelp field={t('accounts.secretKeyLabel')}>
+                        {account ? t('accounts.secretKeyKeep') : t('accounts.secretKeyEncrypted')}
+                      </FieldHelp>
+                    </div>
+                    <FormControl>
+                      <Input type='password' {...field} autoComplete='new-password' />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-            <FormField
-              control={form.control}
-              name='is_default'
-              render={({ field }) => (
-                <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
-                  <FormLabel>{t('common.isDefault')}</FormLabel>
-                  <FormControl>
-                    <Switch
-                      name={field.name}
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
+              <FormField
+                control={form.control}
+                name='is_default'
+                render={({ field }) => (
+                  <FormItem className='flex items-center justify-between gap-3 rounded-md border p-3'>
+                    <FormLabel>{t('common.isDefault')}</FormLabel>
+                    <FormControl>
+                      <Switch
+                        name={field.name}
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+            </div>
 
-            <DialogFooter>
+            <SheetFooter className='border-t'>
               <Button
                 type='button'
                 size='sm'
@@ -193,10 +198,10 @@ export function AccountDialog({
                 {saving && <Loader2 className='animate-spin' />}
                 {account ? t('common.save') : t('accounts.add')}
               </Button>
-            </DialogFooter>
+            </SheetFooter>
           </form>
         </Form>
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   )
 }

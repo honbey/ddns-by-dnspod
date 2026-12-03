@@ -484,6 +484,7 @@ export const zh = {
   apiKeys: {
     scopeEveryDomain: '可读写该账号下全部域名的记录。',
     scopeOneDomain: '只能读写该域名下的记录。',
+    dialogHint: '凭据用于调用对外 API。',
     copyNow: '请立即复制并保存：关闭后，本应用将不再明文显示该 API Key。',
     subtitle: '应用提供对外 API 接口，供第三方系统集成或脚本调用。',
     everyDomain: '全部域名',

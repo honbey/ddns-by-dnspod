@@ -501,6 +501,7 @@ export const en: typeof zh = {
   apiKeys: {
     scopeEveryDomain: 'Can read and change records for every domain under the account.',
     scopeOneDomain: 'Only records under this domain can be read or changed.',
+    dialogHint: 'A credential for the public API.',
     copyNow:
       'Copy and save it now: after closing, the app will not show this API key in plain text again.',
     subtitle: 'The app exposes an API for third-party integrations and scripts.',

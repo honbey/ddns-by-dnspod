@@ -38,7 +38,13 @@ type GroupDialogProps = {
   onDeleted: (id: number) => void
 }
 
-/** Manages DNSPod record groups for one domain. */
+/**
+ * Manages DNSPod record groups for one domain.
+ *
+ * A Dialog rather than the side sheet every entity form uses: there is no page
+ * of its own to edit, only a short list with inline renaming, which reads
+ * better as a compact panel than as a full-height drawer.
+ */
 export function GroupDialog({
   open,
   onOpenChange,

@@ -222,9 +222,18 @@ export function Certificates() {
               const ids = selected
                 .filter((cert) => cert.last_status !== 'RUNNING')
                 .map((cert) => cert.id)
-              // A selection of nothing but running certificates has nothing to
-              // start; every request would answer with a conflict.
-              if (ids.length > 0) void issueMany(ids).catch(swallowReportedError)
+              // Issuing is already in flight for a running certificate, and the
+              // server would answer 409; make the skipped rows visible instead.
+              if (ids.length === 0) {
+                toast.warning(t('certificates.nothingIssuable'))
+                return
+              }
+              if (ids.length < selected.length) {
+                toast.info(
+                  t('certificates.bulkIssueSkipped', { count: selected.length - ids.length })
+                )
+              }
+              void issueMany(ids).catch(swallowReportedError)
             }}
             onBulkDelete={(selected) => {
               const targets = selected.filter((cert) => cert.last_status !== 'RUNNING')

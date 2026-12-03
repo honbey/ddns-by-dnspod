@@ -72,6 +72,12 @@ func upstreamError(c *gin.Context, err error) {
 		fail(c, http.StatusTooManyRequests, "DNSPod rate limit reached, retry later")
 	case dnspod.IsRecordNotFound(err):
 		notFound(c, "record not found")
+	case dnspod.IsGroupNotFound(err):
+		notFound(c, "group not found")
+	case dnspod.IsGroupNameExists(err):
+		fail(c, http.StatusConflict, "group name already exists")
+	case dnspod.IsGroupNameInvalid(err):
+		badRequest(c, "invalid group name")
 	default:
 		slog.Error("DNSPod call failed",
 			"method", c.Request.Method,

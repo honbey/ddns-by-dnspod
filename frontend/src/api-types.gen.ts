@@ -336,11 +336,56 @@ export interface paths {
         };
         get: operations["listRecordGroups"];
         put?: never;
-        post?: never;
+        post: operations["createRecordGroup"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/domains/{domain}/groups/{id}": {
+        parameters: {
+            query?: {
+                /** @description Which account to talk through; empty means the default one. */
+                account_id?: components["parameters"]["AccountId"];
+            };
+            header?: never;
+            path: {
+                /** @example example.com */
+                domain: components["parameters"]["Domain"];
+                id: components["parameters"]["RecordGroupId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["renameRecordGroup"];
+        post?: never;
+        delete: operations["deleteRecordGroup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/domains/{domain}/records/group": {
+        parameters: {
+            query?: {
+                /** @description Which account to talk through; empty means the default one. */
+                account_id?: components["parameters"]["AccountId"];
+            };
+            header?: never;
+            path: {
+                /** @example example.com */
+                domain: components["parameters"]["Domain"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["moveRecordsToGroup"];
         trace?: never;
     };
     "/api/domains/{domain}/records/{id}": {
@@ -909,10 +954,10 @@ export interface components {
             weight?: number;
             status?: string;
             remark?: string;
-            /** @description Record group to create into; 0 or omitted is the default group. Creation only - records cannot be moved afterwards. */
+            /** @description Record group to create into; 0 or omitted is the default group. Moving existing records uses PATCH /records/group. */
             group_id?: number;
         };
-        /** @description The same fields as RecordInput, without group_id - the provider's modify call carries no group, so a record cannot be moved between groups. */
+        /** @description The same fields as RecordInput, without group_id - the provider's modify call carries no group, so moving records uses PATCH /records/group. */
         RecordUpdateInput: {
             sub_domain: string;
             record_type: string;
@@ -933,6 +978,15 @@ export interface components {
             id: number;
             name: string;
             type: string;
+        };
+        GroupInput: {
+            /** @description 最多 12 个字符，按 Unicode 码点计（与服务端的 rune 计数一致）。 */
+            name: string;
+        };
+        MoveRecordsInput: {
+            record_ids: number[];
+            /** @description 0 targets the default group. */
+            group_id: number;
         };
         BatchCreateResult: {
             succeeded?: {
@@ -1585,6 +1639,7 @@ export interface components {
     parameters: {
         Id: number;
         RecordId: number;
+        RecordGroupId: number;
         /** @example example.com */
         Domain: string;
         /** @description Which account to talk through; empty means the default one. */
@@ -2175,6 +2230,105 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    createRecordGroup: {
+        parameters: {
+            query?: {
+                /** @description Which account to talk through; empty means the default one. */
+                account_id?: components["parameters"]["AccountId"];
+            };
+            header?: never;
+            path: {
+                /** @example example.com */
+                domain: components["parameters"]["Domain"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupInput"];
+            };
+        };
+        responses: {
+            201: components["responses"]["NullData"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    renameRecordGroup: {
+        parameters: {
+            query?: {
+                /** @description Which account to talk through; empty means the default one. */
+                account_id?: components["parameters"]["AccountId"];
+            };
+            header?: never;
+            path: {
+                /** @example example.com */
+                domain: components["parameters"]["Domain"];
+                id: components["parameters"]["RecordGroupId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["NullData"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteRecordGroup: {
+        parameters: {
+            query?: {
+                /** @description Which account to talk through; empty means the default one. */
+                account_id?: components["parameters"]["AccountId"];
+            };
+            header?: never;
+            path: {
+                /** @example example.com */
+                domain: components["parameters"]["Domain"];
+                id: components["parameters"]["RecordGroupId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["NullData"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    moveRecordsToGroup: {
+        parameters: {
+            query?: {
+                /** @description Which account to talk through; empty means the default one. */
+                account_id?: components["parameters"]["AccountId"];
+            };
+            header?: never;
+            path: {
+                /** @example example.com */
+                domain: components["parameters"]["Domain"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRecordsInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["NullData"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     updateRecord: {
@@ -2942,6 +3096,7 @@ export interface operations {
             200: components["responses"]["NullData"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
         };
     };
     issueCertificate: {

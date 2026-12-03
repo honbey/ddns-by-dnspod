@@ -402,6 +402,63 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EnvelopeOfGroupList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [records]
+      operationId: createRecordGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupInput" }
+      responses:
+        "201": { $ref: "#/components/responses/NullData" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/domains/{domain}/groups/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Domain" }
+      - { $ref: "#/components/parameters/RecordGroupId" }
+      - { $ref: "#/components/parameters/AccountId" }
+    put:
+      tags: [records]
+      operationId: renameRecordGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupInput" }
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [records]
+      operationId: deleteRecordGroup
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/domains/{domain}/records/group:
+    parameters:
+      - { $ref: "#/components/parameters/Domain" }
+      - { $ref: "#/components/parameters/AccountId" }
+    patch:
+      tags: [records]
+      operationId: moveRecordsToGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MoveRecordsInput" }
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/domains/{domain}/records/{id}:
     parameters:
       - { $ref: "#/components/parameters/Domain" }
@@ -918,6 +975,7 @@ paths:
         "200": { $ref: "#/components/responses/NullData" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/certificates/{id}/issue:
     parameters:
       - { $ref: "#/components/parameters/Id" }
@@ -1059,6 +1117,11 @@ components:
       required: true
       schema: { type: integer, minimum: 1 }
     RecordId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    RecordGroupId:
       name: id
       in: path
       required: true
@@ -1321,11 +1384,11 @@ components:
         remark: { type: string }
         group_id:
           type: integer
-          description: Record group to create into; 0 or omitted is the default group. Creation only - records cannot be moved afterwards.
+          description: Record group to create into; 0 or omitted is the default group. Moving existing records uses PATCH /records/group.
     RecordUpdateInput:
       type: object
       required: [sub_domain, record_type, value]
-      description: The same fields as RecordInput, without group_id - the provider's modify call carries no group, so a record cannot be moved between groups.
+      description: The same fields as RecordInput, without group_id - the provider's modify call carries no group, so moving records uses PATCH /records/group.
       properties:
         sub_domain: { type: string }
         record_type: { type: string }
@@ -1349,6 +1412,25 @@ components:
         id: { type: integer }
         name: { type: string }
         type: { type: string }
+    GroupInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 12
+          description: 最多 12 个字符，按 Unicode 码点计（与服务端的 rune 计数一致）。
+    MoveRecordsInput:
+      type: object
+      required: [record_ids, group_id]
+      properties:
+        record_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: integer, minimum: 1 }
+        group_id: { type: integer, minimum: 0, description: 0 targets the default group. }
     BatchCreateResult:
       type: object
       properties:

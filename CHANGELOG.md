@@ -9,6 +9,11 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
 
 ### 新增
 
+- DNSPod 记录分组现可在界面新建、重命名与删除；记录列表可按组筛选，选中记录后可批量移入目标分组或默认分组。
+- 证书批量操作：列表可一次申请/续期多张证书，也可批量删除；签发中的证书会被跳过并提示数量。
+- 登录页新增语言与主题切换，未登录时也能设定偏好。
+- 定时备份：新增 `backup.enabled` / `backup.schedule` / `backup.dir`，按 cron 对数据库快照执行 `VACUUM INTO` 与 `integrity_check`，不通过则删除快照并记失败；保留近 N 天每天最新、近 M 月每月最早，最新一份永远保留，启动时补跑一次保留。备份失败走 `backup` owner 的默认通知绑定。
+- 加密密钥版本化与轮换：密钥文件升级为可容多钥 JSON（v0 单行首读时原地升级），新增 `-rotate-key` / `-rekey` 两个运维标志；密文格式改为 `v1.<keyId>.<base64>`，接口只暴露 `key_hint`，`DDNS_CRYPTO_KEY` 优先于密钥文件。
 - 通知默认绑定：`settings` 表键 `notify.defaults` 保存默认绑定，没有单独配置通知的任务或证书，
   变更与失败都发到这里；默认绑定的模板可留空（发送内置消息），事件在发送时判定。
 - 投递记录：新表 `notification_log` 记录每次发送尝试（SENT / FAIL / SKIPPED，渠道名做快照并
@@ -22,22 +27,22 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
   它，数据库始终优先。仓库根目录的 `ip-pool-defaults.yml` 就是这份列表，直接编辑即可（镜像内置
   同路径，无需复制）。有默认池覆盖某族时，允许清空该族的所有来源。
 - 设置区：侧栏第三组改为可展开的「设置」二级菜单，含「通知」与「IP 地址池」；
-  设置页改为普通页面布局，个人偏好仍留在 `/me`。侧栏分组分割线与菜单高亮等宽。
+  设置页改为普通页面布局，个人偏好仍留在 `/me`。
 - 消息模板：`notify_templates` 保存消息正文（Go template），按 DDNS / 证书事件区分；
   任务与证书可为每个通知渠道绑定一个模板，并单独设置标题、tags 与自定义 header。
 - 多主机 DDNS 任务：一个任务可管理同一域名下的多个主机（`@`、`www`、`git`...），共享账号、
   记录类型、线路、周期与通知设置；变更历史仍按主机记录。
 - 渠道类型图标：ntfy 使用官方标识重绘的单色线性图标。
 - `settings` 表：键值形式保存部署状态，现用于 ACME 账户密钥（`acme.account`，按 directory
-  分条）。IP 地址池改为独立单表 `ip_pool`，可在界面增删来源、开关与备注并即时生效。
+  分条）。
 - 证书检查周期：`Certificate` 新增 `renew_cron`（五段 cron，空表示只手动续期）与
   `renew_before_days`（到期前几天续期，0 表示用 `acme.renew_before_days`，上限 60）。
   调度器改为每分钟一次 tick，只处理表达式命中当分钟的证书；进程启动约一分钟后额外补查
   一次（不看表达式、只看剩余天数），避免按月的检查正好落在重启里。新建证书默认每月 1 号
   `acme.check_hour`。
-- 记录分组：记录列表可按分组筛选（`group_id` 请求参数--DNSPod 的记录列表不回报
-  所属分组，只能按组查询），新建记录时可用 `RecordInput.group_id` 指定分组。修改接口
-  不带分组字段，因此已存在的记录无法在应用内换组。
+- 记录分组接口：`group_id` 请求参数只按组查询（DNSPod 的记录列表不回报记录所属分组），
+  新建记录可用 `RecordInput.group_id` 指定分组；换组走 `PATCH /api/domains/{domain}/records/group`，
+  修改记录接口本身不带分组字段。
 - 证书域名校验：新建或修改证书时，每个域名必须是该账号下的域名、其任意层级子域名，
   或二者的泛域名，否则返回 400 并指出是哪一个。国际域名按 punycode（ASCII 形式）比较
   与存储，输入 Unicode 形式会被转换，同一名字的两种写法按重复处理。DNSPod 无法返回域名
@@ -48,14 +53,17 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
 ### 界面
 
 - 仪表盘的地址卡、统计卡、图表与最近变更改为统一节奏入场；地址使用等宽数字，状态点区分可用、未知与无 egress，失败数只在非零时提示。
+- 移除仪表盘的任务健康卡片。
 - 抽出共享空态、入场包裹与减少动态效果 hook；表格空态与加载骨架统一，行入场只在首次渲染发生，不随筛选、排序或刷新重播。
-- 侧栏导航的激活态增加短过渡和指示条，卡片内距与分组间距收敛，保持 shadcn-admin 风格不变。
+- 侧栏导航的激活态增加短过渡和指示条，卡片内距与分组间距收敛，分组分割线与菜单高亮等宽；去掉「General」分组标签，保持 shadcn-admin 风格不变。
 - 列表页改为固定视口高度：表头吸顶、表体独立滚动、分页器固定在底部；骨架与真实行占同一区域，页面级滚动条不再随行数变化。
 
 ### 变更（不兼容）
 
 - 任务 `sub_domain` 改为 `hosts` 数组；批量创建接口 `POST /api/ddns/tasks/batch` 移除，
-  一次创建的主机集合就是一条任务。旧数据库不再自动迁移，升级时必须重建数据库。
+  一次创建的主机集合就是一条任务。旧表与旧列不再自动迁移，升级时必须重建数据库；
+  唯一例外是 `certificates.auto_renew` 开关（表结构未变），启动时一次性消费。
+- 版本化迁移与降级防护：数据库结构变更由 `schema_migrations` 表记录；遇到本构建不认识的迁移 ID，或 `settings[app.version]` 比当前二进制更新时拒绝启动，防止旧二进制写坏新库。
 - `ddns_history.sub_domain`/`status` 改名为 `host`/`result`，`ip_pool.status` 改名为 `enabled`；
   `GET /api/history` 的筛选参数 `status` 改为 `result`（只有 OK / FAIL）。带旧列的库启动时会
   被拒绝，按重建处理。
@@ -65,15 +73,15 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
 - 通知渠道与模板删除时，"被引用"检查改为扫描任务与证书的 JSON 通知列表；`NotifyBindingView`
   不再带 `id`。
 - `notify_bindings` 表删除：任务与证书的通知配置以 JSON 列 `notifications` 存在各自的行上，
-  随 owner 一起增删。旧行启动时自动折入任务/证书。
-- `acme_accounts` 表删除：账户密钥移入 `settings` 的 `acme.account`，启动时自动迁移。
+  随 owner 一起增删。旧 `notify_bindings` 行不迁移，任务与证书需重新绑定通知。
+- `acme_accounts` 表删除：账户密钥移入 `settings` 的 `acme.account`。旧表不迁移，升级后需重新申请证书。
 - `public_ip_changes` 更名 `public_ip_history`：每行只存一个 IP 与其生效时刻，持续时间在被
   替换时写入该行；`/history/ip-changes` 与 `/stats/ip-changes` 的载荷改为
-  `{family, ip, created_at, duration_sec}`（无 `old_ip`/`new_ip`）。旧行启动时自动迁移。
+  `{family, ip, created_at, duration_sec}`（无 `old_ip`/`new_ip`）。旧行不迁移，IP 历史需重建。
 - IP 地址池改 `ip_pool` 单表 CRUD（`GET/POST /api/settings/ip-pool`、`PUT/DELETE /{id}`），
-  行含 name/url/family/path/status/comment；path 为点分字符串，`""` 表示取文本响应。
-  配置文件 `ipdetect.v4/v6/v4_json/v6_json` 来源段删除，旧 `ipdetect.pool` 设置行自动迁入
-  新表后删除；配置文件里仍列着的来源在首次启动时导入一次，之后只读数据库里的行。
+  行含 name/url/family/path/enabled/comment；path 为点分字符串，`""` 表示取文本响应。
+  配置文件 `ipdetect.v4/v6/v4_json/v6_json` 来源段删除，旧 `ipdetect.pool` 设置行也不再读取；
+  来源需在界面上重建，之后只读数据库里的行。
   检测只走启用的来源，停用或删除最后一个可用来源会被拒绝，池为空时启动会告警。
   列表接口与其他列表一样分页（`page`/`page_size`）。
 - 运行结果改为任务级：返回每台主机的记录数组，而不是单条结果。单主机字段为
@@ -81,10 +89,13 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
   `v4` / `v6`（此前成功响应回传检测器的 `A` / `AAAA`）。
 - 从 DNSPod 分组导入改为每个记录线路一条多主机任务，结果字段为 `created_hosts` /
   `skipped_hosts`。
+- 新建记录未传 `ttl` 时默认 600（此前为 0，交给 DNSPod 的默认值）。
+- cron 表达式的步长为 1（如 `*/1`）按通配符处理，与 `*` 等价。
 - `Certificate.auto_renew` 移除，改用 `renew_cron`。升级时旧开关只消费一次：`auto_renew=1`
   的行补上默认表达式后清零，之后用户改回「手动」不会再被重新打开。请求里仍发送
   `auto_renew` 会返回 400 并提示改用 `renew_cron`。
 - 证书列表不再显示服务端的输出目录：那是部署配置，`output_path` 仍在接口里。
+- 签发中的证书不可删除：`DELETE /api/certificates/{id}` 对 `RUNNING` 证书返回 409；前端禁用单行删除，批量删除自动过滤并提示跳过数量，过滤后无可删项时给出提示。
 - IP 来源创建（`POST /api/settings/ip-pool`）返回 201 而非 200；来源 URL 不再接受带凭据的
   写法（`user:pass@host`），凭据会随行入库并进入错误日志。
 - 消息模板在被任务或证书绑定引用时不能改事件，返回 409（`template_in_use`）：改事件会让
@@ -94,13 +105,13 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
 
 ### 修复
 
+- `/api/v1` 的 API Key 失败预算：与 Bearer 共用按来源 IP 的拒绝预算，缺 Key、无效 Key、禁用 Key 都计入，超预算直接返回 429 且不带 request id，按原因计入 metrics。此前 API Key 路径无预算。
+- 批量删除失败反馈：账号、API Key、证书、通知渠道、任务五页统一计数；部分失败提示 `removedPartial`，全部失败回显首个失败原因，不再静默。
 - 消除严格 CSP 下的违规报告：zod 首次解析会探测 `Function('')`，异常虽被吞掉，浏览器
   仍记为 `script-src` 违规。入口处 `z.config({ jitless: true })` 关掉 JIT，走非 JIT 解析。
 - IP 探测失败的错误串不再携带上游响应体，避免非 IP 的响应内容进日志。
 - IP 来源的"至少一个启用来源"守卫改为按地址族：有启用的 A / AAAA 任务时，v4 / v6 各自
   必须保留启用来源（改 family 计入移除）；整池仍至少保留一个启用来源。
-- `ipdetect.pool` 遗留键解析失败时不再跳过配置文件来源的导入；ACME 账户迁移的写入与旧表
-  删除放进同一事务。
 - `RecordPublicIPHistory` 的旧地址收尾与新行写入放进同一事务。
 - 运行通知的更新计数只算真正更新的记录（此前未变更的记录也计入）；一轮通知发送加 30s
   总预算；证书签发的通知改在并发名额释放后发送，慢渠道不再占住名额。
@@ -109,19 +120,16 @@ v1.1.0 及更早版本是 Python 实现，变更记录以各自 tag 为准。
 - 通知发送跳过（渠道停用、模板事件不匹配）时记告警日志，不再静默丢弃。
 - 新建 IP 来源时传 `enabled: false` 会被忽略并存成启用：`ip_pool.enabled` 的 GORM 默认值标签
   让零值不进 INSERT，DB 默认 `true` 生效。去掉该标签，由创建接口决定默认值。
-- 状态徽章统一为一处映射：`SENT` / `OK` / `SKIP` / `SKIPPED`、以及供应商的 `ENABLE` / `enable`
-  都显示为同一套中文文案，投递记录、仪表盘、记录与域名列表不再直接显示英文枚举。
+- 状态徽章统一为一处映射：`SENT` / `OK` / `SKIP` / `SKIPPED` 与供应商的 `ENABLE` / `enable`
+  都显示为同一套中文文案；各列表「状态」列的表头与筛选值统一为 `on` / `off`，记录与域名的
+  状态不再原样显示英文枚举，任务开关从「暂停/恢复」改为「停用/启用」。
+- 术语与文案统一：消息模板、默认绑定、归属对象；API Key 页不再混用「密钥」；渠道「最近测试」
+  与运行状态共用 `StatusBadge`；消息模板提示不再写「通知模板」；运行消息的中文补齐句号；
+  IP 池的文案键改为 `enabledLabel` / `enabledHint`；校验文案统一以句号收尾，删除重复的域名
+  必填键，`certificates.nameRequired` 更名为 `nameInvalid`（它描述的是格式，不是必填）。
 - 运行结果里的英文文案（`updated N host(s)`、`IP unchanged (...)`、`the channel is disabled`
   等）按固定短语在展示层本地化，上游（DNSPod / ACME）的原始报错仍原样保留；`/api/ip`
   失败响应不再返回英文 `message`。
-- 术语统一：消息模板、默认绑定、归属对象；API Key 页内提示不再混用「密钥」。表格「状态」列
-  的表头与筛选值统一（`on` / `off`），记录与域名的状态不再原样显示 `ENABLE` / `enable`。
-- 校验文案统一以句号收尾，删除重复的域名必填文案键；`certificates.nameRequired` 更名为
-  `nameInvalid`（它描述的是格式，不是必填）。
-- 补齐上一轮统一遗漏：任务表的状态筛选改用 `on` / `off`，任务开关从「暂停/恢复」改为
-  「停用/启用」；渠道「最近测试」与运行状态共用 `StatusBadge`；消息模板提示不再写
-  「通知模板」；运行消息的中文补齐句号；IP 池的文案键改为 `enabledLabel` / `enabledHint`；
-  模板表空态与 IP 历史表的表头排序补齐统一写法。
 - `/api/ip` 补 `PublicIP` 契约 schema；JSON 列（hosts、header、通知绑定）共用同一套
   编解码实现。
 - 列表表格共用同一个 `DataTableShell`：表头排序语义、加载骨架、空态与分页插槽只有一处

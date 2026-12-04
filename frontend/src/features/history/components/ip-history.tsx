@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -41,8 +41,20 @@ export function IPHistory() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [family, setFamily] = useState<IPFamily | undefined>(undefined)
+  // The input answers immediately; only the server query settles, so typing a
+  // whole address issues one request instead of one per keystroke. Query and
+  // page reset are set together to avoid a fetch at the old page in between.
+  const [searchInput, setSearchInput] = useState('')
   const [query, setQuery] = useState('')
   const [showChart, setShowChart] = useState(true)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setQuery(searchInput)
+      setPage(1)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchInput])
 
   useLayoutEffect(() => {
     const update = () => setShowChart(window.innerHeight >= MIN_VIEWPORT_HEIGHT)
@@ -114,7 +126,6 @@ export function IPHistory() {
             total={total}
             page={page}
             pageSize={pageSize}
-            family={family}
             loading={history.isPending}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
@@ -125,10 +136,7 @@ export function IPHistory() {
               setFamily(next)
               setPage(1)
             }}
-            onQueryChange={(next) => {
-              setQuery(next)
-              setPage(1)
-            }}
+            onQueryChange={setSearchInput}
           />
         </>
       )}

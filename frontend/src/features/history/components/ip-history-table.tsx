@@ -27,7 +27,6 @@ type IPHistoryTableProps = {
   total: number
   page: number
   pageSize: number
-  family: IPFamily | undefined
   loading: boolean
   onPageChange: (page: number) => void
   onPageSizeChange: (pageSize: number) => void
@@ -50,7 +49,6 @@ export function IPHistoryTable({
   total,
   page,
   pageSize,
-  family,
   loading,
   onPageChange,
   onPageSizeChange,
@@ -105,8 +103,9 @@ export function IPHistoryTable({
     onGlobalFilterChange: (updater) => {
       const next = typeof updater === 'function' ? updater(globalFilter) : updater
       setGlobalFilter(next)
-      onQueryChange(next)
-      onPageChange(1)
+      // Send the trimmed value: the server trims too, so the query and the
+      // "nothing matches" copy below cannot disagree over a stray space.
+      onQueryChange(next.trim())
     },
     // The search is the server's; re-filtering the current page here would
     // disagree with rows the server matched outside this page.
@@ -117,6 +116,17 @@ export function IPHistoryTable({
     getFilteredRowModel: getFilteredRowModel(),
   })
 
+  // Every family selected leaves the server query unfiltered, so it is not an
+  // active filter. Same for a whitespace-only search: the server ignores it.
+  const selectedFamilies = columnFilters.find((filter) => filter.id === 'family')?.value
+  const familyCount = Array.isArray(selectedFamilies)
+    ? selectedFamilies.length
+    : selectedFamilies
+      ? 1
+      : 0
+  const hasActiveFilter =
+    (familyCount > 0 && familyCount < familyOptions.length) || Boolean(globalFilter.trim())
+
   return (
     <div className='flex min-h-0 flex-1 flex-col gap-2'>
       <TabActions>
@@ -125,6 +135,7 @@ export function IPHistoryTable({
       <DataTableToolbar
         table={table}
         searchPlaceholder={t('table.filter')}
+        filtered={hasActiveFilter}
         filters={[
           { columnId: 'family', title: t('history.ipFamilyColumn'), options: familyOptions },
         ]}
@@ -132,7 +143,7 @@ export function IPHistoryTable({
       <DataTableShell
         table={table}
         loading={loading}
-        empty={family || globalFilter ? t('common.nothingMatches') : t('history.ipEmpty')}
+        empty={hasActiveFilter ? t('common.nothingMatches') : t('history.ipEmpty')}
         footer={<DataTablePagination table={table} totalRows={total} className='mt-auto' />}
       />
     </div>

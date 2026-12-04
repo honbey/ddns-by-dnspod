@@ -165,3 +165,19 @@
 [data-sonner-toast][data-type='info'] [data-icon] {
   color: var(--info);
 }
+
+/* The close affordance stays quiet until the toast is pointed at, matching the
+   hover-only copy/paste hints elsewhere. An always-visible X reads like a
+   required action. Devices without hover keep it visible; focus-within keeps
+   it reachable for keyboard users. The selector outranks sonner's injected
+   stylesheet, appended to <head> later. */
+@media (hover: hover) {
+  .toaster[data-sonner-toaster] [data-sonner-toast] [data-close-button] {
+    opacity: 0;
+  }
+
+  .toaster[data-sonner-toaster] [data-sonner-toast]:hover [data-close-button],
+  .toaster[data-sonner-toaster] [data-sonner-toast]:focus-within [data-close-button] {
+    opacity: 1;
+  }
+}

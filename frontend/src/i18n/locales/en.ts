@@ -323,7 +323,6 @@ export const en: typeof zh = {
     ipFamilyColumn: 'IP version',
     ipColumn: 'Public address',
     ongoing: 'Still current',
-    ipAllFamilies: 'All IP versions',
     ipEmpty: 'No address change has been recorded yet.',
     ipImport: 'Import CSV',
     ipImportDone: 'Imported {imported}, skipped {skipped}.',

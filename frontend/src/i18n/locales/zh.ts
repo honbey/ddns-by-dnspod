@@ -316,7 +316,6 @@ export const zh = {
     ipFamilyColumn: 'IP 版本',
     ipColumn: '公网地址',
     ongoing: '仍在生效',
-    ipAllFamilies: '全部 IP 版本',
     ipEmpty: '还没有记录到地址变更。',
     ipImport: '导入 CSV',
     ipImportDone: '已导入 {imported} 条，跳过 {skipped} 条。',

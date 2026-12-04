@@ -1,20 +1,27 @@
-import { getCoreRowModel, useReactTable, type PaginationState } from '@tanstack/react-table'
+import { useState } from 'react'
+import {
+  type ColumnFiltersState,
+  type PaginationState,
+  type VisibilityState,
+  getCoreRowModel,
+  getFacetedRowModel,
+  getFacetedUniqueValues,
+  getFilteredRowModel,
+  useReactTable,
+} from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import { type IPFamily } from '@/features/history/api'
 import { type IPHistory } from '@/lib/types'
+import { formatTime } from '@/lib/format'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { DataTablePagination, DataTableShell } from '@/components/data-table'
+  DataTablePagination,
+  DataTableShell,
+  DataTableToolbar,
+  type FacetedOption,
+} from '@/components/data-table'
 import { TabActions } from '@/components/layout/tab-actions'
 import { IPHistoryImport } from './ip-history-import'
 import { useIPHistoryColumns } from './ip-history-columns'
-
-const ALL_FAMILIES = 'all'
 
 type IPHistoryTableProps = {
   data: IPHistory[]
@@ -35,6 +42,7 @@ type IPHistoryTableProps = {
  * CSV is imported, and a client window would silently stop at whatever the
  * first request returned. The family filter is a query parameter for the same
  * reason - filtering one page would answer about that page, not the history.
+ * Its toolbar matches the other lists so the page does not read as a one-off.
  */
 export function IPHistoryTable({
   data,
@@ -49,6 +57,14 @@ export function IPHistoryTable({
 }: IPHistoryTableProps) {
   const { t } = useTranslation()
   const columns = useIPHistoryColumns()
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
+  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
+  const [globalFilter, setGlobalFilter] = useState('')
+
+  const familyOptions: FacetedOption[] = [
+    { label: 'IPv4', value: 'v4' },
+    { label: 'IPv6', value: 'v6' },
+  ]
 
   const table = useReactTable({
     data,
@@ -56,7 +72,12 @@ export function IPHistoryTable({
     getRowId: (row) => String(row.id),
     manualPagination: true,
     pageCount: Math.max(1, Math.ceil(total / pageSize)),
-    state: { pagination: { pageIndex: page - 1, pageSize } },
+    state: {
+      pagination: { pageIndex: page - 1, pageSize },
+      columnVisibility,
+      columnFilters,
+      globalFilter,
+    },
     onPaginationChange: (updater) => {
       const current: PaginationState = { pageIndex: page - 1, pageSize }
       const next = typeof updater === 'function' ? updater(current) : updater
@@ -66,32 +87,44 @@ export function IPHistoryTable({
       }
       onPageChange(next.pageIndex + 1)
     },
+    onColumnVisibilityChange: setColumnVisibility,
+    onColumnFiltersChange: (updater) => {
+      const next = typeof updater === 'function' ? updater(columnFilters) : updater
+      setColumnFilters(next)
+      // The family selection lives on the server query; the column filter is
+      // only the control's state, so mirror the first value back to the page.
+      const selected = next.find((filter) => filter.id === 'family')?.value
+      const value = Array.isArray(selected) ? selected[0] : undefined
+      onFamilyChange(value === 'v4' || value === 'v6' ? value : undefined)
+      onPageChange(1)
+    },
+    onGlobalFilterChange: setGlobalFilter,
+    globalFilterFn: (row, _columnId, filterValue) => {
+      const needle = String(filterValue).toLowerCase()
+      const entry = row.original
+      return [entry.ip, entry.family, formatTime(entry.created_at)]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle)
+    },
     getCoreRowModel: getCoreRowModel(),
+    getFacetedRowModel: getFacetedRowModel(),
+    getFacetedUniqueValues: getFacetedUniqueValues(),
+    getFilteredRowModel: getFilteredRowModel(),
   })
 
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-4'>
+    <div className='flex min-h-0 flex-1 flex-col gap-2'>
       <TabActions>
         <IPHistoryImport />
       </TabActions>
-      {/* Server-side filter, so it sits outside the client-side toolbar. */}
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <Select
-          value={family ?? ALL_FAMILIES}
-          onValueChange={(value) =>
-            onFamilyChange(value === 'v4' || value === 'v6' ? value : undefined)
-          }
-        >
-          <SelectTrigger className='h-8 w-32' aria-label={t('history.ipFamilyColumn')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_FAMILIES}>{t('history.ipAllFamilies')}</SelectItem>
-            <SelectItem value='v4'>IPv4</SelectItem>
-            <SelectItem value='v6'>IPv6</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+      <DataTableToolbar
+        table={table}
+        searchPlaceholder={t('table.filter')}
+        filters={[
+          { columnId: 'family', title: t('history.ipFamilyColumn'), options: familyOptions },
+        ]}
+      />
       <DataTableShell
         table={table}
         loading={loading}

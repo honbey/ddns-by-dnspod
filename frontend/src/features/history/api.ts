@@ -25,8 +25,8 @@ export function listHistory(query: HistoryQuery = {}): Promise<PagedHistoryEntry
 }
 
 /**
- * Recent public address periods, oldest first so the chart reads left to right.
- * The address still current carries no duration yet.
+ * Recent public address periods, oldest first; the chart puts the newest on
+ * top. The address still current carries no duration yet.
  */
 /** The two timelines; the contract's family enum. */
 export type IPFamily = 'v4' | 'v6'

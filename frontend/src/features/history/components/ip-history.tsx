@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -14,8 +14,15 @@ import { ErrorState } from '@/components/error-state'
 import { IPChangeChart } from '@/components/ip-change-chart'
 import { IPHistoryTable } from './ip-history-table'
 
-/** Bars the chart can show before the addresses stop being readable. */
-const CHART_BARS = 12
+/** Rows the horizontal chart can show before the bars get too thin to read. */
+const CHART_BARS = 7
+
+/**
+ * Below this viewport height the plot's y axis has no room left to say
+ * anything, so the chart hides and the list gets the whole tab. The dashboard's
+ * chart has no such constraint and is always visible.
+ */
+const MIN_VIEWPORT_HEIGHT = 640
 
 /** Shared empty lists, so an absent answer does not rebuild the arrays. */
 const NO_POINTS: IPHistoryPoint[] = []
@@ -34,6 +41,14 @@ export function IPHistory() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [family, setFamily] = useState<IPFamily | undefined>(undefined)
+  const [showChart, setShowChart] = useState(true)
+
+  useLayoutEffect(() => {
+    const update = () => setShowChart(window.innerHeight >= MIN_VIEWPORT_HEIGHT)
+    update()
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
 
   const query = useMemo<IPHistoryQuery>(
     () => ({ page, page_size: pageSize, ...(family ? { family } : {}) }),
@@ -57,21 +72,23 @@ export function IPHistory() {
   const total = history.data?.total ?? 0
 
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-4'>
-      <Card className='flex flex-col'>
-        <CardHeader>
-          <CardTitle>{t('dashboard.addressLifetime')}</CardTitle>
-        </CardHeader>
-        <CardContent className='flex h-72 items-center justify-center'>
-          {/* A failed refresh keeps the last chart on screen; only a failed
-              first load has nothing to show. */}
-          {changes.isError && !changes.data ? (
-            <ErrorState onRetry={() => void changes.refetch()} />
-          ) : (
-            <IPChangeChart points={changes.data ?? NO_POINTS} max={CHART_BARS} />
-          )}
-        </CardContent>
-      </Card>
+    <div className='flex min-h-0 flex-1 flex-col gap-2'>
+      {showChart && (
+        <Card className='flex flex-col gap-3 py-3'>
+          <CardHeader>
+            <CardTitle>{t('dashboard.addressLifetime')}</CardTitle>
+          </CardHeader>
+          <CardContent className='flex h-[clamp(8rem,22vh,18rem)] items-center justify-center'>
+            {/* A failed refresh keeps the last chart on screen; only a failed
+                first load has nothing to show. */}
+            {changes.isError && !changes.data ? (
+              <ErrorState onRetry={() => void changes.refetch()} />
+            ) : (
+              <IPChangeChart points={changes.data ?? NO_POINTS} max={CHART_BARS} compact />
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {history.isError && !history.data ? (
         <ErrorState onRetry={() => void history.refetch()} />

@@ -5,6 +5,7 @@ import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/
 import { formatDuration, formatTime } from '@/lib/format'
 import { useReducedMotion } from '@/lib/use-reduced-motion'
 import { type IPHistoryPoint } from '@/lib/types'
+import { cn } from '@/lib/utils'
 
 // One colour, taken from the theme: the chart has nothing to encode beyond the
 // lifetime, so hue would only be decoration. The label is set at render - the
@@ -31,11 +32,11 @@ function niceTicks(maximum: number): number[] {
 }
 
 /**
- * An address shortened to fit under an axis.
+ * An address shortened to fit beside its bar.
  *
- * IPv6 in full is longer than the space above a bar is wide, so the middle
- * falls away and the two ends that say what it is are kept: the prefix identifies
- * the network, the last group distinguishes one host from another.
+ * IPv6 in full is longer than the room a y-axis label has, so the middle falls
+ * away and the two ends that say what it is are kept: the prefix identifies the
+ * network, the last group distinguishes one host from another.
  */
 function shortAddress(address: string): string {
   if (address.includes(':')) {
@@ -57,19 +58,22 @@ function elapsedSince(time: string): number {
 type IPChangeChartProps = {
   points: IPHistoryPoint[]
   /**
-   * How many recent changes to plot. A crowd of addresses is unreadable at any
-   * angle, so the page shows the newest few rather than everything ever.
+   * How many recent changes to plot. More rows than this leave bars too thin
+   * to label, so a shorter honest timeline beats a crowd of addresses.
    */
   max?: number
+  /** Lets the host page size the plot; the dashboard keeps its own minimum. */
+  compact?: boolean
 }
 
 /**
  * How long each public address lived before it changed.
  *
- * The address is the x axis because that is what the reader recognises; the axis
- * they compare heights against is the lifetime, in words.
+ * The address labels the y axis because that is what the reader recognises;
+ * the lifetime runs along the x axis so lengths can be compared directly. The
+ * newest change is at the top, in the same order the table lists it.
  */
-export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
+export function IPChangeChart({ points, max = 7, compact = false }: IPChangeChartProps) {
   const { t } = useTranslation()
   const reduced = useReducedMotion()
   const chartConfig = {
@@ -90,44 +94,53 @@ export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
 
   if (data.length === 0) {
     return (
-      <p className='text-muted-foreground flex h-64 items-center justify-center text-sm'>
+      <p
+        className={cn(
+          'text-muted-foreground flex items-center justify-center text-sm',
+          compact ? 'h-full' : 'h-64'
+        )}
+      >
         {t('history.ipEmpty')}
       </p>
     )
   }
 
   return (
-    <ChartContainer config={chartConfig} className='h-full min-h-72 w-full'>
+    <ChartContainer
+      config={chartConfig}
+      className={cn('h-full w-full', compact ? 'min-h-0' : 'min-h-72')}
+    >
       <BarChart
         data={data}
-        margin={{ left: 8, right: 8, top: 8 }}
+        layout='vertical'
+        margin={{ left: 8, right: 16, top: 8, bottom: 8 }}
         barCategoryGap='28%'
         // Off by default in recharts: without it the values exist only in the
         // hover tooltip, which a keyboard or screen-reader user never reaches.
         accessibilityLayer
       >
-        <CartesianGrid vertical={false} strokeDasharray='3 3' />
+        <CartesianGrid horizontal={false} strokeDasharray='3 3' />
         <XAxis
+          type='number'
+          tickLine={false}
+          axisLine={false}
+          tickMargin={8}
+          domain={[0, ticks[ticks.length - 1]]}
+          ticks={ticks}
+          tickFormatter={(value: number) => formatDuration(value)}
+          tick={{ fontSize: 11 }}
+        />
+        <YAxis
+          type='category'
           dataKey='label'
           tickLine={false}
           axisLine={false}
           tickMargin={8}
-          height={64}
-          // Every bar is labelled: skipping alternates would hide half the
-          // addresses and the point is to read them off directly.
+          width={120}
+          // Every address is labelled and the newest sits at the top; skipping
+          // either would hide the point of reading the timeline off directly.
           interval={0}
-          angle={-30}
-          textAnchor='end'
-          tick={{ fontSize: 11 }}
-        />
-        <YAxis
-          tickLine={false}
-          axisLine={false}
-          tickMargin={8}
-          width={56}
-          domain={[0, ticks[ticks.length - 1]]}
-          ticks={ticks}
-          tickFormatter={(value: number) => formatDuration(value)}
+          reversed
           tick={{ fontSize: 11 }}
         />
         <ChartTooltip
@@ -168,7 +181,6 @@ export function IPChangeChart({ points, max = 12 }: IPChangeChartProps) {
           dataKey='lifetime'
           fill='var(--color-lifetime)'
           radius={4}
-          maxBarSize={40}
           isAnimationActive={!reduced}
           animationDuration={280}
         />

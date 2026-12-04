@@ -28,6 +28,8 @@
 | `acme` | 证书申请与续期 | 详见 [`certificates.md`](certificates.md) |
 | `notifier` | 通知可达范围 | `allow_private` (默认拒绝私有/链路本地/元数据地址) |
 
+默认的 `dnspod.endpoint` 为 `dnspod.tencentcloudapi.com`：该域名只有 CNAME，没有 AAAA 记录，SDK 调用走 IPv4。影响的是 API 的连接方式，与记录值无关，写 AAAA 记录不受影响；但纯 IPv6、无 IPv4 出口的主机无法访问这个端点。
+
 ## 运行时配置 (在数据库里)
 
 | 内容 | 位置 | 界面入口 |

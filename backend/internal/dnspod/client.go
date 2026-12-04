@@ -20,7 +20,10 @@ import (
 )
 
 const (
-	// DefaultEndpoint is the DNSPod API endpoint
+	// DefaultEndpoint is the DNSPod API endpoint. The name has no AAAA record,
+	// only CNAMEs to common.ap-guangzhou.tencentcloudapi.com, so SDK calls go
+	// over IPv4. That is the API transport, not the record family: AAAA records
+	// are written through it normally. An IPv6-only host cannot reach it here.
 	DefaultEndpoint = "dnspod.tencentcloudapi.com"
 
 	// maxDomainPages caps the pages one domain listing may read: 20 x 100, well

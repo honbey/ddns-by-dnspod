@@ -163,7 +163,9 @@ export function IPChangeChart({ points, max = 7, compact = false }: IPChangeChar
                 <p className='font-medium'>
                   {point.address} (IPv{point.family === 'v6' ? '6' : '4'})
                 </p>
-                <p className='text-muted-foreground'>since {formatTime(point.since)}</p>
+                <p className='text-muted-foreground'>
+                  {t('history.sinceTime', { time: formatTime(point.since) })}
+                </p>
                 <p className='mt-1 font-medium'>
                   {formatDuration(point.lifetime)}
                   {point.ongoing && (

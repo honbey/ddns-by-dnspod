@@ -116,7 +116,7 @@ export const zh = {
     notificationTemplates: '消息模板',
     access: '访问',
     other: '其他',
-    apiDocs: 'API 文档',
+    apiDocs: 'API 参考',
     settingsGroup: '设置',
     settings: '个人设置',
     profile: '个人资料',
@@ -316,6 +316,7 @@ export const zh = {
     ipFamilyColumn: 'IP 版本',
     ipColumn: '公网地址',
     ongoing: '仍在生效',
+    sinceTime: '自 {time} 起',
     ipEmpty: '还没有记录到地址变更。',
     ipImport: '导入 CSV',
     ipImportDone: '已导入 {imported} 条，跳过 {skipped} 条。',
@@ -671,6 +672,7 @@ export const zh = {
     key: 'API Key',
     channel: '渠道',
     account: '账号',
+    ipSource: 'IP 来源',
   },
   dashboard: {
     greeting: {

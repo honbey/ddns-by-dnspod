@@ -1650,6 +1650,8 @@ export interface components {
         FamilyFilter: "v4" | "v6";
         Page: number;
         PageSize: number;
+        /** @description Case-insensitive substring matched against the address and family. */
+        Search: string;
     };
     requestBodies: never;
     headers: never;
@@ -2633,6 +2635,8 @@ export interface operations {
                 page_size?: components["parameters"]["PageSize"];
                 /** @description Empty means both address families. */
                 family?: components["parameters"]["FamilyFilter"];
+                /** @description Case-insensitive substring matched against the address and family. */
+                q?: components["parameters"]["Search"];
             };
             header?: never;
             path?: never;

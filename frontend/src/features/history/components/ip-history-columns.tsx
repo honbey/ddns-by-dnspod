@@ -40,6 +40,7 @@ export function useIPHistoryColumns(): ColumnDef<IPHistory>[] {
           IPv{row.original.family === 'v6' ? '6' : '4'}
         </Badge>
       ),
+      filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
       enableSorting: false,
       meta: { className: 'w-24' },
     },

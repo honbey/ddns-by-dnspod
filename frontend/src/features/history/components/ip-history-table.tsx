@@ -12,7 +12,6 @@ import {
 import { useTranslation } from 'react-i18next'
 import { type IPFamily } from '@/features/history/api'
 import { type IPHistory } from '@/lib/types'
-import { formatTime } from '@/lib/format'
 import {
   DataTablePagination,
   DataTableShell,
@@ -33,6 +32,7 @@ type IPHistoryTableProps = {
   onPageChange: (page: number) => void
   onPageSizeChange: (pageSize: number) => void
   onFamilyChange: (family: IPFamily | undefined) => void
+  onQueryChange: (query: string) => void
 }
 
 /**
@@ -40,9 +40,10 @@ type IPHistoryTableProps = {
  *
  * Pagination is the server's: the timeline has no natural upper bound once a
  * CSV is imported, and a client window would silently stop at whatever the
- * first request returned. The family filter is a query parameter for the same
- * reason - filtering one page would answer about that page, not the history.
- * Its toolbar matches the other lists so the page does not read as a one-off.
+ * first request returned. The family filter and the search box are query
+ * parameters for the same reason - filtering one page would answer about that
+ * page, not the history. Its toolbar matches the other lists so the page does
+ * not read as a one-off.
  */
 export function IPHistoryTable({
   data,
@@ -54,6 +55,7 @@ export function IPHistoryTable({
   onPageChange,
   onPageSizeChange,
   onFamilyChange,
+  onQueryChange,
 }: IPHistoryTableProps) {
   const { t } = useTranslation()
   const columns = useIPHistoryColumns()
@@ -92,21 +94,23 @@ export function IPHistoryTable({
       const next = typeof updater === 'function' ? updater(columnFilters) : updater
       setColumnFilters(next)
       // The family selection lives on the server query; the column filter is
-      // only the control's state, so mirror the first value back to the page.
+      // only the control's state. Selecting both values means every family,
+      // so only a single selection narrows the query.
       const selected = next.find((filter) => filter.id === 'family')?.value
-      const value = Array.isArray(selected) ? selected[0] : undefined
+      const values = Array.isArray(selected) ? selected : selected ? [selected] : []
+      const value = values.length === 1 ? values[0] : undefined
       onFamilyChange(value === 'v4' || value === 'v6' ? value : undefined)
       onPageChange(1)
     },
-    onGlobalFilterChange: setGlobalFilter,
-    globalFilterFn: (row, _columnId, filterValue) => {
-      const needle = String(filterValue).toLowerCase()
-      const entry = row.original
-      return [entry.ip, entry.family, formatTime(entry.created_at)]
-        .join(' ')
-        .toLowerCase()
-        .includes(needle)
+    onGlobalFilterChange: (updater) => {
+      const next = typeof updater === 'function' ? updater(globalFilter) : updater
+      setGlobalFilter(next)
+      onQueryChange(next)
+      onPageChange(1)
     },
+    // The search is the server's; re-filtering the current page here would
+    // disagree with rows the server matched outside this page.
+    globalFilterFn: () => true,
     getCoreRowModel: getCoreRowModel(),
     getFacetedRowModel: getFacetedRowModel(),
     getFacetedUniqueValues: getFacetedUniqueValues(),
@@ -128,7 +132,7 @@ export function IPHistoryTable({
       <DataTableShell
         table={table}
         loading={loading}
-        empty={family ? t('common.nothingMatches') : t('history.ipEmpty')}
+        empty={family || globalFilter ? t('common.nothingMatches') : t('history.ipEmpty')}
         footer={<DataTablePagination table={table} totalRows={total} className='mt-auto' />}
       />
     </div>

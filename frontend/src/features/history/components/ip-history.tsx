@@ -41,6 +41,7 @@ export function IPHistory() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [family, setFamily] = useState<IPFamily | undefined>(undefined)
+  const [query, setQuery] = useState('')
   const [showChart, setShowChart] = useState(true)
 
   useLayoutEffect(() => {
@@ -50,13 +51,18 @@ export function IPHistory() {
     return () => window.removeEventListener('resize', update)
   }, [])
 
-  const query = useMemo<IPHistoryQuery>(
-    () => ({ page, page_size: pageSize, ...(family ? { family } : {}) }),
-    [page, pageSize, family]
+  const params = useMemo<IPHistoryQuery>(
+    () => ({
+      page,
+      page_size: pageSize,
+      ...(family ? { family } : {}),
+      ...(query ? { q: query } : {}),
+    }),
+    [page, pageSize, family, query]
   )
   const history = useQuery({
-    queryKey: ['ip-changes', 'history', query],
-    queryFn: () => listIPHistory(query),
+    queryKey: ['ip-changes', 'history', params],
+    queryFn: () => listIPHistory(params),
   })
 
   // Not the dashboard's `['ip-changes']` key: it plots a different number of
@@ -117,6 +123,10 @@ export function IPHistory() {
             }}
             onFamilyChange={(next) => {
               setFamily(next)
+              setPage(1)
+            }}
+            onQueryChange={(next) => {
+              setQuery(next)
               setPage(1)
             }}
           />

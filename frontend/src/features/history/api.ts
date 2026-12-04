@@ -44,6 +44,8 @@ export interface IPHistoryQuery {
   page?: number
   page_size?: number
   family?: IPFamily
+  /** Case-insensitive substring matched against the address and family. */
+  q?: string
 }
 
 /**

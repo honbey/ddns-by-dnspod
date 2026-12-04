@@ -668,6 +668,7 @@ paths:
         - { $ref: "#/components/parameters/Page" }
         - { $ref: "#/components/parameters/PageSize" }
         - { $ref: "#/components/parameters/FamilyFilter" }
+        - { $ref: "#/components/parameters/Search" }
       responses:
         "200":
           description: ok
@@ -1158,6 +1159,12 @@ components:
       name: page_size
       in: query
       schema: { type: integer, minimum: 1, default: 20 }
+    Search:
+      name: q
+      in: query
+      required: false
+      description: Case-insensitive substring matched against the address and family.
+      schema: { type: string }
 
   responses:
     BadRequest:

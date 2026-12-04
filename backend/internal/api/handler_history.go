@@ -124,19 +124,28 @@ func (s *Server) listIPHistory(c *gin.Context) {
 		return
 	}
 
-	q := s.store.DB().Model(&model.PublicIPHistory{})
+	query := s.store.DB().Model(&model.PublicIPHistory{})
 	if family != "" {
-		q = q.Where("family = ?", family)
+		query = query.Where("family = ?", family)
+	}
+	if needle := strings.TrimSpace(c.Query("q")); needle != "" {
+		// The search is a substring, not a pattern: escape the caller's LIKE
+		// wildcards so a literal % or _ cannot widen the match.
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(needle))
+		pattern := "%" + escaped + "%"
+		query = query.Where(
+			"(LOWER(ip) LIKE ? ESCAPE '\\' OR LOWER(family) LIKE ? ESCAPE '\\')",
+			pattern, pattern)
 	}
 
 	var total int64
-	if err := q.Count(&total).Error; err != nil {
+	if err := query.Count(&total).Error; err != nil {
 		serverError(c, err)
 		return
 	}
 
 	var items []model.PublicIPHistory
-	err := q.Order("created_at DESC, id DESC").
+	err := query.Order("created_at DESC, id DESC").
 		Offset(params.offset()).
 		Limit(params.PageSize).
 		Find(&items).Error

@@ -29,13 +29,21 @@ make version
 
 改前端必须 `make build` 重编后端；改路由文件后先 `npx vite build` 重新生成 `routeTree.gen.ts`。
 
-## Guidelines
+## General Rules
 
 - **标点**：代码、注释与提交信息只用 ASCII 标点（`-`、`->`、`...`），禁用
   U+2014、U+2013、U+2192、U+2026。中文文档按中文标点习惯使用全角逗号、句号、冒号、省略号、括号等；本地化
   文案（`i18n/locales`）与 DNSPod 上游错误串不受代码规则约束。
 
-### 特别说明
+## Development Platform
+
+- **平台与仓库**：开发在 CNB 云开发环境进行；代码以 GitHub 为主仓库，CNB 仓库是其镜像。
+  Issue 与 PR 一律在 GitHub 创建；创建后需在 CNB 对应仓库建一条 Issue 做追踪，并在其中用
+  `#N` 标注 GitHub 侧的 Issue/PR 序号，以便从 CNB 指回源头（PR 同样处理）。
+
+## Backend Rules
+
+### API & HTTP
 
 - **鉴权**：`/api/*` 走 `middleware.Bearer`（401 原因只进日志，带 request id）；
   `/api/v1/*` 是 CLI 的 API Key 接口，不走 Bearer；`/api/health` 开放；
@@ -51,7 +59,11 @@ make version
 - **探针**：`/api/health` 存活、`/api/ready` 就绪（数据库 + IdP）。容器 healthcheck 是
   `ddns-server -healthcheck`（探 `/api/health`），地址从配置推导，环境变量优先；
   用 `-c` 改 `server.listen` 时探针仍探默认端口。`/metrics` 由 `metrics.enabled` 控制，默认关
-- **日志**：`log/slog` 写 stderr；`server.log_format`/`server.log_level` 可调；访问日志带 `rid`/`caller`
+- **契约**：`backend/openapi.yml` 是载荷形状的唯一来源，`src/api-types.gen.ts` 由它生成并入库
+  （CI 校验漂移）；`contract_test.go` 双向比对路由表并校验响应
+
+### Data & Storage
+
 - **备份**：自动备份 `backup.enabled`（默认关），每次运行 `VACUUM INTO` 快照
   （`ddns-YYYYMMDD-HHMMSS.db`，0600）-> 对**快照**跑 `PRAGMA integrity_check`（不过删掉并记失败）
   -> 保留策略（近 N 天每天最新 1 份 + 近 M 月每月最早 1 份 + 最新一份永留）；启动先补跑一次
@@ -63,8 +75,13 @@ make version
   版本的扩展位；版本化之前的库不搬运数据，重建即可。加迁移 = 追加新 ID，不改已发布步骤；
   版本表出现本构建不认识的 ID 拒绝启动（`ValidateUnknownMigrations`）。`settings[app.version]`
   记最后写库的二进制版本（合法 semver 才记，`dev` 不记不拒），库比正式二进制新时拒绝启动
-- **契约**：`backend/openapi.yml` 是载荷形状的唯一来源，`src/api-types.gen.ts` 由它生成并入库
-  （CI 校验漂移）；`contract_test.go` 双向比对路由表并校验响应
+- **数据模型**：`DDNSTask` 声明 `Account` 关联，故 `account_id` 有外键；`Certificate` 不声明。
+  删账号的引用检查在 `deleteAccount`（任务 + 证书），外键是兜底
+- **两套历史**：`ddns_history` 按任务；`public_ip_history` 按主机（一行一个地址与其生效时刻，
+  持续时间写在被替换的那一行，仍在用的地址没有持续时间）
+
+### DDNS Execution
+
 - **DDNS 执行**：按 `(账号, 域名, 地址族)` 分组，整组共享一次 IP 探测与记录列表，组内串行；
   以 DNSPod 真实记录为准，同主机同类型同线路只取第一条；探测源逐个尝试；失败只在首次写历史，
   SKIP 不写历史；通知按任务聚合（`buildRunMessage`，一个任务一条消息），整组结束统一发，
@@ -75,6 +92,13 @@ make version
   回写 `last_success_at`/`last_error`/`fail_count`（默认池没有行，不记录）；`POST
   /settings/ip-pool/{id}/test` 手工探测一次并同样计入健康状态。有默认池覆盖某族时，
   「停用/删除最后一个源」的守卫放行
+- **结果字段命名**：单主机的一次变更结果统一为 `host`/`result`（`ddns.Result`、`ddns_history`、
+  `HistoryEntry`、`RunRecord`）；任务与证书的当前状态仍用 `last_status`。通知模板的
+  `SubDomain`/`Status` 是对外字段名，为兼容既有模板保持不动
+- **缓存**：`dnspod/cache.go` 泛型 TTL 缓存规避 429；`clientCache` 按账号复用，账号增删改时 `remove()`
+
+### Notifications
+
 - **通知路由**：任务/证书自己的绑定（owner 行上的 JSON 列）优先；没有绑定的走
   `settings` 表键 `notify.defaults`（默认绑定，模板可为 0 = 内置消息，事件在发送时判定）。
   每次发送尝试写 `notification_log`（SENT/FAIL/SKIPPED，渠道名做快照），与 history 同保留期；
@@ -83,13 +107,9 @@ make version
   两条发送路径共用 `notify.Deliver`（并发上限 4），DDNS 路径传入 30s 预算，超预算未发出的
   渠道写 SKIPPED 投递记录。**待办**：binding 仍是 JSON 列，反向查询
   靠全表扫描，计划迁回独立表（本次未做）
-- **两套历史**：`ddns_history` 按任务；`public_ip_history` 按主机（一行一个地址与其生效时刻，
-  持续时间写在被替换的那一行，仍在用的地址没有持续时间）
-- **结果字段命名**：单主机的一次变更结果统一为 `host`/`result`（`ddns.Result`、`ddns_history`、
-  `HistoryEntry`、`RunRecord`）；任务与证书的当前状态仍用 `last_status`。通知模板的
-  `SubDomain`/`Status` 是对外字段名，为兼容既有模板保持不动
-- **数据模型**：`DDNSTask` 声明 `Account` 关联，故 `account_id` 有外键；`Certificate` 不声明。
-  删账号的引用检查在 `deleteAccount`（任务 + 证书），外键是兜底
+
+### Certificates
+
 - **证书**：`internal/acme` 只做 DNS-01，TXT 记录复用 `internal/dnspod` 与所选账号；文件写
   `<acme.output_dir>/<子目录>/{cert,chain,fullchain,privkey}.pem`（certbot 命名，临时文件 + rename，
   私钥权限 `acme.key_mode` 默认 0600，链为空时删掉上一轮 `chain.pem`）；申请后台执行，
@@ -99,7 +119,9 @@ make version
 - **证书并发与关停**：同时最多 `maxConcurrentIssuances`（2）张，排队时间算进该 run 的超时；
   关停顺序停调度器 -> 关 HTTP -> `Manager.Wait`（最多 10s）-> 关库；`inflight.Add` 必须在
   goroutine 启动前；`Start` 的 goroutine 带 recover；`notify` 的域名列表可能为空
-- **缓存**：`dnspod/cache.go` 泛型 TTL 缓存规避 429；`clientCache` 按账号复用，账号增删改时 `remove()`
+
+### Config, Logging & Misc
+
 - **配置**：默认值 -> YAML(`-c`) -> 环境变量（`DDNS_` + 大写路径）。每个 key 都要 `SetDefault`；
   公网地址来源不在配置里（`ip_pool` 表，`Settings -> IP pool` 维护），只有
   `ipdetect.defaults_file` 指向的兜底 YAML 例外（文件缺失不算错，格式错误拒绝启动）；
@@ -107,12 +129,16 @@ make version
   `Validate()` 只告警；拒绝启动的硬检查在加载路径上（OIDC 必填、非回环 `AUTH_DISABLED`、
   启用而非法的 `backup.schedule`、格式错误的 defaults 文件）。静态 / 运行时 / 秘密三类的完整
   划分与环境变量对照在 `docs/configuration.md`，schema 与备份 / 轮换流程在 `docs/database.md`
+- **日志**：`log/slog` 写 stderr；`server.log_format`/`server.log_level` 可调；访问日志带 `rid`/`caller`
 - **前端运行时配置**：SPA 的 `/config.json` 由服务端用 `oidc.*` + `frontend.*` + `acme.enabled`
   现算；`frontend/public/config.json` 只在非 Go 静态托管时有意义
-- **测试夹具**：`internal/api` 的 `newTestServer` 用 `:memory:`；要重开库的测试自己给路径
 - **语言**：`dnspod` 中匹配上游错误的中文串（SDK 默认 zh-CN，翻译即失效），线路名 `"默认"`
 
-### 前端约定
+### Testing
+
+- **测试夹具**：`internal/api` 的 `newTestServer` 用 `:memory:`；要重开库的测试自己给路径
+
+## Frontend Rules
 
 - **i18n**：`src/i18n/locales/zh.ts` 是源字典，`en.ts` 以 `typeof zh` 约束，缺键/多键是编译错误；
   新增文案先加 `zh.ts`。插值写 `{name}`，数量文案用 i18next 复数（`key`/`key_one`/`key_other`，
@@ -131,7 +157,7 @@ make version
 - **跨标签页登出**：`lib/session-events.ts`；`signOut` 广播，`discardSession` 不广播
 - **字体自托管**：`styles/fonts.css` 引 `@fontsource-variable/*`；加 CDN 链接会被 CSP 拦掉
 
-### 安全约定
+## Security Rules
 
 - 不要在 handler 里另写 `c.JSON` 拼错误体（见"响应"）
 - `/metrics` 无鉴权：关闭时显式回 404 JSON，不能留给 SPA 兜底

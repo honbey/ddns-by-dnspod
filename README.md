@@ -131,58 +131,6 @@ frontend/                   React 19 前端（shadcn-admin）
 docs/                       细节文档（README 只放概览与链接）
 ```
 
-## API
-
-所有接口位于 `/api`，需 `Authorization: Bearer <access token>`；`/api/health` 与
-`/api/ready` 不鉴权。请求与响应的形状以 `backend/openapi.yml` 为准，
-`frontend/src/api-types.gen.ts` 由它生成，契约测试与镜像构建都会校验实现没有漂移。
-请求体上限 4 MiB，超过返回 413。
-
-列表接口一律分页：`page` / `page_size`（上限 200），响应是 `{items, total, page, page_size}`。
-
-```
-GET    /api/ip?family=v4|v6                      探测当前公网 IP
-GET/POST/PUT/DELETE /api/accounts[/:id]          账号管理
-POST   /api/accounts/:id/verify                  验证凭证
-GET    /api/domains                              域名列表
-GET    /api/domain-groups                        域名分组列表
-GET    /api/domains/:domain/records              记录列表
-POST   /api/domains/:domain/records              新增记录
-POST   /api/domains/:domain/records/batch        批量新增（≤100 条）
-POST   /api/domains/:domain/records/batch-delete 批量删除（≤100 条）
-PUT/DELETE /api/domains/:domain/records/:id      修改/删除记录
-PATCH  /api/domains/:domain/records/:id/status   启用暂停
-GET    /api/domains/:domain/groups               记录分组列表
-GET    /api/domains/:domain/lines                可用线路
-GET/POST/PUT/DELETE /api/ddns/tasks[/:id]        任务管理
-POST   /api/ddns/tasks/:id/run                   手动触发
-POST   /api/ddns/tasks/import-group/:domain      从分组导入任务（≤100 条）
-POST   /api/ddns/reload                          重载调度器
-GET    /api/history                              变更历史
-GET    /api/history/ip-changes                   公网 IP 变更历史
-POST   /api/history/ip-changes/import            导入公网 IP 变更历史
-GET    /api/stats/ip-changes?family=v4|v6      公网 IP 变更（存活时长图表）
-GET/POST/PUT/DELETE /api/notify/channels[/:id]   通知渠道
-POST   /api/notify/channels/:id/test             发送测试消息
-GET/PUT /api/notify/defaults                     默认通知绑定
-GET    /api/notify/log                           投递记录
-GET/POST/PUT/DELETE /api/notify/templates[/:id]  消息模板
-GET/POST/PUT/DELETE /api/settings/ip-pool[/:id]  IP 来源
-POST   /api/settings/ip-pool/:id/test            测试单个 IP 来源
-POST   /api/settings/ip-pool/reorder             调整 IP 来源顺序
-GET/POST/PUT/DELETE /api/certificates[/:id]      证书管理
-POST   /api/certificates/:id/issue               立即申请/续期（后台执行，返回 202，看 last_status）
-GET/POST/PUT/DELETE /api/keys[/:id]              API Key 管理
-
-# 对外 REST API（/api/v1），使用 API Key 鉴权
-# key 的 domain 是单个域名，或 "*" 表示该账号下的全部域名；账号由 key 固定，不能用
-# account_id 查询参数改
-GET    /api/v1/domains/:domain/records           记录列表
-POST   /api/v1/domains/:domain/records           新增记录
-PUT    /api/v1/domains/:domain/records/:id       修改记录
-DELETE /api/v1/domains/:domain/records/:id       删除记录
-```
-
 ## License
 
 MIT.

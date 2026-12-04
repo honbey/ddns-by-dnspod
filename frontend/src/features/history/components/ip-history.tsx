@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -14,8 +14,15 @@ import { ErrorState } from '@/components/error-state'
 import { IPChangeChart } from '@/components/ip-change-chart'
 import { IPHistoryTable } from './ip-history-table'
 
-/** Bars the chart can show before the addresses stop being readable. */
-const CHART_BARS = 12
+/** Rows the horizontal chart can show before the bars get too thin to read. */
+const CHART_BARS = 7
+
+/**
+ * Below this viewport height the plot's y axis has no room left to say
+ * anything, so the chart hides and the list gets the whole tab. The dashboard's
+ * chart has no such constraint and is always visible.
+ */
+const MIN_VIEWPORT_HEIGHT = 640
 
 /** Shared empty lists, so an absent answer does not rebuild the arrays. */
 const NO_POINTS: IPHistoryPoint[] = []
@@ -34,14 +41,40 @@ export function IPHistory() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [family, setFamily] = useState<IPFamily | undefined>(undefined)
+  // The input answers immediately; only the server query settles, so typing a
+  // whole address issues one request instead of one per keystroke. Query and
+  // page reset are set together to avoid a fetch at the old page in between.
+  const [searchInput, setSearchInput] = useState('')
+  const [query, setQuery] = useState('')
+  const [showChart, setShowChart] = useState(true)
 
-  const query = useMemo<IPHistoryQuery>(
-    () => ({ page, page_size: pageSize, ...(family ? { family } : {}) }),
-    [page, pageSize, family]
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setQuery(searchInput)
+      setPage(1)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchInput])
+
+  useLayoutEffect(() => {
+    const update = () => setShowChart(window.innerHeight >= MIN_VIEWPORT_HEIGHT)
+    update()
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+
+  const params = useMemo<IPHistoryQuery>(
+    () => ({
+      page,
+      page_size: pageSize,
+      ...(family ? { family } : {}),
+      ...(query ? { q: query } : {}),
+    }),
+    [page, pageSize, family, query]
   )
   const history = useQuery({
-    queryKey: ['ip-changes', 'history', query],
-    queryFn: () => listIPHistory(query),
+    queryKey: ['ip-changes', 'history', params],
+    queryFn: () => listIPHistory(params),
   })
 
   // Not the dashboard's `['ip-changes']` key: it plots a different number of
@@ -57,21 +90,23 @@ export function IPHistory() {
   const total = history.data?.total ?? 0
 
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-4'>
-      <Card className='flex flex-col'>
-        <CardHeader>
-          <CardTitle>{t('dashboard.addressLifetime')}</CardTitle>
-        </CardHeader>
-        <CardContent className='flex h-72 items-center justify-center'>
-          {/* A failed refresh keeps the last chart on screen; only a failed
-              first load has nothing to show. */}
-          {changes.isError && !changes.data ? (
-            <ErrorState onRetry={() => void changes.refetch()} />
-          ) : (
-            <IPChangeChart points={changes.data ?? NO_POINTS} max={CHART_BARS} />
-          )}
-        </CardContent>
-      </Card>
+    <div className='flex min-h-0 flex-1 flex-col gap-2'>
+      {showChart && (
+        <Card className='flex flex-col gap-3 py-3'>
+          <CardHeader>
+            <CardTitle>{t('dashboard.addressLifetime')}</CardTitle>
+          </CardHeader>
+          <CardContent className='flex h-[clamp(8rem,22vh,18rem)] items-center justify-center'>
+            {/* A failed refresh keeps the last chart on screen; only a failed
+                first load has nothing to show. */}
+            {changes.isError && !changes.data ? (
+              <ErrorState onRetry={() => void changes.refetch()} />
+            ) : (
+              <IPChangeChart points={changes.data ?? NO_POINTS} max={CHART_BARS} compact />
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {history.isError && !history.data ? (
         <ErrorState onRetry={() => void history.refetch()} />
@@ -91,7 +126,6 @@ export function IPHistory() {
             total={total}
             page={page}
             pageSize={pageSize}
-            family={family}
             loading={history.isPending}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
@@ -102,6 +136,7 @@ export function IPHistory() {
               setFamily(next)
               setPage(1)
             }}
+            onQueryChange={setSearchInput}
           />
         </>
       )}

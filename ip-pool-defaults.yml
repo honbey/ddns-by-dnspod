@@ -34,9 +34,6 @@ sources:
   - name: ipify-v6
     url: https://api6.ipify.org
     family: v6
-  - name: 6.ipw.cn
-    url: https://6.ipw.cn
-    family: v6
   - name: ip.sb-v6
     url: https://api-ipv6.ip.sb/ip
     family: v6

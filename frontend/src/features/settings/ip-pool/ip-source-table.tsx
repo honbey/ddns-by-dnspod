@@ -13,6 +13,7 @@ import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Send, Trash2 } from 'lucide
 import { useTranslation } from 'react-i18next'
 import { formatTime } from '@/lib/format'
 import { type IPSource } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -24,6 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { selectColumn } from '@/components/data-table/select-column'
 import {
+  DataTableBulkActions,
   DataTableColumnHeader,
   DataTablePagination,
   DataTableShell,
@@ -251,10 +253,10 @@ export function IPSourceTable({ data, loading, actions, onBulkDelete }: IPSource
     getSortedRowModel: getSortedRowModel(),
   })
 
-  const selected = table.getFilteredSelectedRowModel().rows.map((row) => row.original)
-
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-4'>
+    <div
+      className={cn('max-sm:has-[div[role="toolbar"]]:mb-16', 'flex min-h-0 flex-1 flex-col gap-4')}
+    >
       <DataTableToolbar
         table={table}
         searchPlaceholder={t('table.filter')}
@@ -276,20 +278,25 @@ export function IPSourceTable({ data, loading, actions, onBulkDelete }: IPSource
             ],
           },
         ]}
-      >
-        {selected.length ? (
-          <Button variant='destructive' size='sm' onClick={() => onBulkDelete(selected)}>
-            <Trash2 />
-            {t('common.delete')}
-          </Button>
-        ) : undefined}
-      </DataTableToolbar>
+      />
       <DataTableShell
         table={table}
         loading={loading}
         empty={data.length === 0 ? t('ipPool.empty') : t('common.nothingMatches')}
         footer={<DataTablePagination table={table} className='mt-auto' />}
       />
+      <DataTableBulkActions table={table} entityName={t('entity.ipSource')}>
+        <Button
+          variant='destructive'
+          size='sm'
+          onClick={() =>
+            onBulkDelete(table.getFilteredSelectedRowModel().rows.map((row) => row.original))
+          }
+        >
+          <Trash2 />
+          {t('common.delete')}
+        </Button>
+      </DataTableBulkActions>
     </div>
   )
 }

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Header } from '@/components/layout/header'
 import { TabActionsProvider } from '@/components/layout/tab-actions'
@@ -11,6 +12,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { IPHistory } from './components/ip-history'
 import { TaskHistory } from './components/task-history'
 
+const TAB_TASKS = 'tasks'
+const TAB_IP = 'ip'
+const TABS = [TAB_TASKS, TAB_IP] as const
+
 /**
  * Two timelines under one heading.
  *
@@ -18,11 +23,21 @@ import { TaskHistory } from './components/task-history'
  * host's address was when they wrote it - but they are read the same way and
  * a sidebar entry each would say they are separate concerns. Tabs keep the
  * address history next to the task history without making either the parent.
+ * The URL hash selects the tab, so a reload or a link lands on the same one.
  */
 export function History() {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  // The hash is the source of truth: a link, the back button and a click all
+  // land on the same tab.
+  const hash = useLocation({ select: (location) => location.hash })
+  const tab = TABS.find((value) => value === hash) ?? TAB_TASKS
   // The IP tab's import button belongs in the title row, not the table toolbar.
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null)
+
+  const selectTab = (value: string) => {
+    void navigate({ to: '/history', hash: value, replace: true })
+  }
 
   return (
     <>
@@ -40,16 +55,20 @@ export function History() {
         />
 
         <TabActionsProvider slot={actionsSlot}>
-          <Tabs defaultValue='tasks' className='flex min-h-0 flex-1 flex-col gap-4'>
+          <Tabs
+            value={tab}
+            onValueChange={selectTab}
+            className='flex min-h-0 flex-1 flex-col gap-4'
+          >
             <TabsList aria-label={t('history.tabsAria')}>
-              <TabsTrigger value='tasks'>{t('history.tabTasks')}</TabsTrigger>
-              <TabsTrigger value='ip'>{t('history.tabIP')}</TabsTrigger>
+              <TabsTrigger value={TAB_TASKS}>{t('history.tabTasks')}</TabsTrigger>
+              <TabsTrigger value={TAB_IP}>{t('history.tabIP')}</TabsTrigger>
             </TabsList>
 
-            <TabsContent value='tasks' className='flex min-h-0 flex-1 flex-col'>
+            <TabsContent value={TAB_TASKS} className='flex min-h-0 flex-1 flex-col'>
               <TaskHistory />
             </TabsContent>
-            <TabsContent value='ip' className='flex min-h-0 flex-1 flex-col'>
+            <TabsContent value={TAB_IP} className='flex min-h-0 flex-1 flex-col'>
               <IPHistory />
             </TabsContent>
           </Tabs>

@@ -191,6 +191,47 @@ func TestListIPHistoryIncludesEveryPeriod(t *testing.T) {
 	}
 }
 
+func TestListIPHistorySearch(t *testing.T) {
+	srv, cfg := newTestServer(t)
+
+	rows := []model.PublicIPHistory{
+		{Family: model.IPFamilyV4, IP: "1.1.1.1", CreatedAt: time.Unix(1700000000, 0)},
+		{Family: model.IPFamilyV4, IP: "9.9.9.9", CreatedAt: time.Unix(1700003600, 0)},
+		{Family: model.IPFamilyV6, IP: "2001:db8::1", CreatedAt: time.Unix(1700007200, 0)},
+	}
+	for i := range rows {
+		if err := srv.store.DB().Create(&rows[i]).Error; err != nil {
+			t.Fatalf("seed ip history: %v", err)
+		}
+	}
+
+	for _, tc := range []struct {
+		path string
+		want int64
+		ips  []string
+	}{
+		{"/api/history/ip-changes?q=1.1", 1, []string{"1.1.1.1"}},
+		{"/api/history/ip-changes?q=v4", 2, []string{"9.9.9.9", "1.1.1.1"}},
+		{"/api/history/ip-changes?q=V6", 1, []string{"2001:db8::1"}},
+		// %25 is a literal percent. Unescaped it would widen to every row.
+		{"/api/history/ip-changes?q=%25", 0, nil},
+	} {
+		rec := do(t, srv, cfg, http.MethodGet, tc.path, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: want 200, got %d (%s)", tc.path, rec.Code, rec.Body.String())
+		}
+		page := decodeIPHistory(t, rec)
+		if page.Total != tc.want || len(page.Items) != len(tc.ips) {
+			t.Fatalf("%s: total = %d, items = %d, want %d and %d", tc.path, page.Total, len(page.Items), tc.want, len(tc.ips))
+		}
+		for i, ip := range tc.ips {
+			if page.Items[i].IP != ip {
+				t.Errorf("%s: item %d = %q, want %q", tc.path, i, page.Items[i].IP, ip)
+			}
+		}
+	}
+}
+
 // The import accepts the shape another tool exports: a timestamp and an
 // address, no family column. The address decides the family.
 func TestImportIPHistoryCSV(t *testing.T) {

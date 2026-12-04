@@ -20,6 +20,8 @@ type DataTableToolbarProps<TData> = {
   }[]
   /** Controls for state the table does not own, e.g. a server-side filter. */
   children?: React.ReactNode
+  /** Overrides reset-button visibility when a filter does not narrow the data. */
+  filtered?: boolean
 }
 
 export function DataTableToolbar<TData>({
@@ -28,13 +30,15 @@ export function DataTableToolbar<TData>({
   searchKey,
   filters = [],
   children,
+  filtered,
 }: DataTableToolbarProps<TData>) {
   const { t } = useTranslation()
   // The filter is a lone input whose label is only a placeholder; the id is
   // what lets a browser and a screen reader treat it as a field.
   const filterId = useId()
 
-  const isFiltered = table.getState().columnFilters.length > 0 || table.getState().globalFilter
+  const isFiltered =
+    filtered ?? (table.getState().columnFilters.length > 0 || table.getState().globalFilter)
 
   return (
     <div className='flex items-center justify-between'>

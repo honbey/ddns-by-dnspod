@@ -320,9 +320,24 @@ export interface ProfileClaims {
   groups?: string[]
 }
 
+/**
+ * Groups may arrive as an array or, when an identity provider carries a single
+ * one, a bare string; the backend accepts both for the same claims, so the UI
+ * has to as well.
+ */
+function groupList(value: unknown): string[] | undefined {
+  const raw = typeof value === 'string' ? [value] : Array.isArray(value) ? value : []
+  const groups = raw
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  return groups.length ? groups : undefined
+}
+
 /** The profile of the current session, or an empty one when signed out. */
 export function profileOf(user: User | null): ProfileClaims {
-  return (user?.profile ?? {}) as ProfileClaims
+  const profile = (user?.profile ?? {}) as Omit<ProfileClaims, 'groups'> & { groups?: unknown }
+  return { ...profile, groups: groupList(profile.groups) }
 }
 
 /**

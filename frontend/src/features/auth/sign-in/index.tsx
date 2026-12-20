@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { authRequired, getConfig, providerName } from '@/lib/config'
 import signInIllustration from '@/assets/sign-in-illustration.svg'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { AuthLayout } from '../auth-layout'
 import { AuthPreferences } from '../auth-preferences'
 
@@ -36,7 +36,7 @@ export function SignIn() {
     <AuthLayout>
       <Card className='w-full max-w-sm gap-0 overflow-hidden py-0'>
         <CardHeader className='items-center px-6 pt-6 pb-0 text-center'>
-          <CardTitle className='text-2xl font-bold tracking-tight'>{t('signIn.welcome')}</CardTitle>
+          <h1 className='text-2xl leading-none font-bold tracking-tight'>{t('signIn.welcome')}</h1>
         </CardHeader>
         <CardContent className='space-y-4 px-6 py-6'>
           <img src={signInIllustration} alt='' aria-hidden='true' className='mx-auto h-48 w-auto' />

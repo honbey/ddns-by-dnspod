@@ -27,6 +27,7 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
   // Derived from the location rather than remembered from the last choice, so
   // the section follows a back button or a click in the desktop sidebar too.
   const val = pathname ?? '/me/profile'
+  const current = items.find((item) => item.href === val)
 
   const handleSelect = (e: string) => {
     navigate({ to: e })
@@ -36,7 +37,10 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
     <>
       <div className='p-1 md:hidden'>
         <Select value={val} onValueChange={handleSelect}>
-          <SelectTrigger className='h-12 sm:w-48'>
+          <SelectTrigger
+            aria-label={current ? `${t('nav.settings')}: ${current.title}` : t('nav.settings')}
+            className='h-12 sm:w-48'
+          >
             <SelectValue placeholder={t('nav.settings')} />
           </SelectTrigger>
           <SelectContent>
@@ -59,11 +63,13 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
         <nav
           className={cn('flex space-x-2 py-1 lg:flex-col lg:space-y-1 lg:space-x-0', className)}
           {...props}
+          aria-label={t('nav.settings')}
         >
           {items.map((item) => (
             <Link
               key={item.href}
               to={item.href}
+              aria-current={pathname === item.href ? 'page' : undefined}
               className={cn(
                 buttonVariants({ variant: 'ghost' }),
                 pathname === item.href

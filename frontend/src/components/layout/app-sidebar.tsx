@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Braces, Code2 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { displayName } from '@/lib/auth'
@@ -18,6 +19,7 @@ import { NavUser } from './nav-user'
 import { type NavGroup as NavGroupData, type NavLink } from './types'
 
 export function AppSidebar() {
+  const { t } = useTranslation()
   const { collapsible, variant } = useLayout()
   const user = useAuthStore((state) => state.auth.user)
   const repository = repoUrl()
@@ -50,9 +52,11 @@ export function AppSidebar() {
         <AppBrand />
       </SidebarHeader>
       <SidebarContent className='gap-1'>
-        {groups.map((group) => (
-          <NavGroup key={group.titleKey ?? group.items[0]?.titleKey ?? 'group'} {...group} />
-        ))}
+        <nav aria-label={t('ui.sidebar')} className='flex flex-col gap-1'>
+          {groups.map((group) => (
+            <NavGroup key={group.titleKey ?? group.items[0]?.titleKey ?? 'group'} {...group} />
+          ))}
+        </nav>
       </SidebarContent>
       <SidebarFooter>
         <NavUser

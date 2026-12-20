@@ -89,7 +89,7 @@ export function AppearanceForm() {
                 </option>
               ))}
             </select>
-            <ChevronDownIcon className='absolute inset-e-3 top-2.5 h-4 w-4 opacity-50' />
+            <ChevronDownIcon className='pointer-events-none absolute inset-e-3 top-2.5 h-4 w-4 opacity-50' />
           </div>
         </FormItem>
         <FormField
@@ -103,7 +103,7 @@ export function AppearanceForm() {
                   <select
                     className={cn(
                       buttonVariants({ variant: 'outline' }),
-                      'w-50 appearance-none font-normal capitalize',
+                      'w-50 appearance-none font-normal',
                       'dark:bg-background dark:hover:bg-background'
                     )}
                     {...field}
@@ -113,14 +113,16 @@ export function AppearanceForm() {
                       chooseFont(next)
                     }}
                   >
-                    {fonts.map((font) => (
-                      <option key={font} value={font}>
-                        {font}
+                    {fonts.map((name) => (
+                      <option key={name} value={name}>
+                        {name === 'system'
+                          ? t('common.followSystem')
+                          : name.charAt(0).toUpperCase() + name.slice(1)}
                       </option>
                     ))}
                   </select>
                 </FormControl>
-                <ChevronDownIcon className='absolute inset-e-3 top-2.5 h-4 w-4 opacity-50' />
+                <ChevronDownIcon className='pointer-events-none absolute inset-e-3 top-2.5 h-4 w-4 opacity-50' />
               </div>
               <FormMessage />
             </FormItem>
@@ -150,7 +152,7 @@ export function AppearanceForm() {
                   <FormLabel
                     id={`${themeLabelId}-system`}
                     htmlFor={undefined}
-                    className='flex-col items-center gap-0 [&:has([data-state=checked])>div]:border-primary'
+                    className='flex-col items-center gap-0 [&:has([data-state=checked])>div]:border-primary [&:has(:focus-visible)>div]:ring-2 [&:has(:focus-visible)>div]:ring-ring/50'
                   >
                     <FormControl>
                       <RadioGroupItem
@@ -185,7 +187,7 @@ export function AppearanceForm() {
                   <FormLabel
                     id={`${themeLabelId}-light`}
                     htmlFor={undefined}
-                    className='flex-col items-center gap-0 [&:has([data-state=checked])>div]:border-primary'
+                    className='flex-col items-center gap-0 [&:has([data-state=checked])>div]:border-primary [&:has(:focus-visible)>div]:ring-2 [&:has(:focus-visible)>div]:ring-ring/50'
                   >
                     <FormControl>
                       <RadioGroupItem
@@ -215,7 +217,7 @@ export function AppearanceForm() {
                   <FormLabel
                     id={`${themeLabelId}-dark`}
                     htmlFor={undefined}
-                    className='flex-col items-center gap-0 [&:has([data-state=checked])>div]:border-primary'
+                    className='flex-col items-center gap-0 [&:has([data-state=checked])>div]:border-primary [&:has(:focus-visible)>div]:ring-2 [&:has(:focus-visible)>div]:ring-ring/50'
                   >
                     <FormControl>
                       <RadioGroupItem

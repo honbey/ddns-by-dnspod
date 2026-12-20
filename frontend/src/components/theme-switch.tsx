@@ -19,6 +19,7 @@ export function ThemeSwitch() {
   const { resolvedTheme, setTheme } = useTheme()
 
   const next = resolvedTheme === 'dark' ? 'light' : 'dark'
+  const nextLabel = t(next === 'dark' ? 'theme.dark' : 'theme.light')
 
   return (
     <Button
@@ -29,7 +30,7 @@ export function ThemeSwitch() {
     >
       <Sun className='theme-switch-icon size-[1.2rem] scale-100 rotate-0 opacity-100 dark:scale-0 dark:-rotate-180 dark:opacity-0' />
       <Moon className='theme-switch-icon absolute size-[1.2rem] scale-0 rotate-180 opacity-0 dark:scale-100 dark:rotate-0 dark:opacity-100' />
-      <span className='sr-only'>{t('common.switchTheme', { theme: next })}</span>
+      <span className='sr-only'>{t('common.switchTheme', { theme: nextLabel })}</span>
     </Button>
   )
 }

@@ -17,7 +17,7 @@ vi.mock('@/lib/session-events', () => ({
   broadcastSignOut: vi.fn(),
 }))
 
-import { displayName, signOut } from './auth'
+import { displayName, profileOf, signOut } from './auth'
 import { useAuthStore } from '@/stores/auth-store'
 
 describe('sign-out', () => {
@@ -70,5 +70,23 @@ describe('displayName', () => {
 
   it('keeps the same fallback for a signed-out session', () => {
     expect(displayName(null)).toBe('User')
+  })
+})
+
+describe('profileOf', () => {
+  const userWith = (profile: Record<string, unknown>) =>
+    ({ profile }) as unknown as Parameters<typeof profileOf>[0]
+
+  it('keeps an array of groups', () => {
+    expect(profileOf(userWith({ groups: ['admins', ' ops '] })).groups).toEqual(['admins', 'ops'])
+  })
+
+  it('normalizes a single group string into an array', () => {
+    expect(profileOf(userWith({ groups: 'admins' })).groups).toEqual(['admins'])
+  })
+
+  it('drops blanks and non-string entries', () => {
+    expect(profileOf(userWith({ groups: ['', '  ', 42, 'ops'] })).groups).toEqual(['ops'])
+    expect(profileOf(userWith({ groups: '' })).groups).toBeUndefined()
   })
 })

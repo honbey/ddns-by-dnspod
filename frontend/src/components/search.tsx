@@ -11,6 +11,7 @@ export function Search({
 }: React.ComponentProps<'button'> & { placeholder?: string }) {
   const { t } = useTranslation()
   const { setOpen } = useSearch()
+  const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
   return (
     <Button
       {...props}
@@ -29,7 +30,7 @@ export function Search({
       />
       <span className='ms-4'>{placeholder ?? t('common.search')}</span>
       <kbd className='pointer-events-none absolute inset-e-[0.3rem] top-[0.3rem] hidden h-5 items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium opacity-100 select-none group-hover:bg-accent sm:flex'>
-        <span className='text-xs'>Cmd</span>K
+        <span className='text-xs'>{isMac ? 'Cmd' : 'Ctrl'}</span>K
       </kbd>
     </Button>
   )
